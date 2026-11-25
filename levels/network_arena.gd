@@ -24,28 +24,17 @@ var last_sync_ms := 0
 var local_slot: int
 var tick := 0
 var recoil := PackedVector3Array()
-const CAMERA_RADIUS := 0.32
-var stair_arm: SpringArm3D
+var view_angles := PackedFloat32Array()
+var sent_angle := 0.0
+@onready var view := $View
 var wind_course: Node3D
 @onready var body := $Polygon
 
 func _ready() -> void:
 	if $SkyCourse.has_method("wind_at"):
 		wind_course = $SkyCourse
-		stair_arm = SpringArm3D.new()
-		var shape := SphereShape3D.new()
-		shape.radius = CAMERA_RADIUS
-		stair_arm.shape = shape
-		stair_arm.margin = 0.1
-		stair_arm.collision_mask = 2
-		var offset := Vector2(8.8, 2.3)
-		stair_arm.rotation.x = -offset.angle()
-		stair_arm.spring_length = offset.length()
-		stair_arm.process_physics_priority = 10
-		add_child(stair_arm)
-		var camera: Camera3D = $Camera
-		camera.reparent(stair_arm, false)
-		camera.rotation.x = -0.08 - stair_arm.rotation.x
+	view.add_excluded_object(body.get_rid())
+	view_angles.resize(members.size())
 	$SkyCourse.explosion.connect(on_explosion)
 	recoil.resize(members.size())
 	running.resize(members.size())
@@ -89,6 +78,8 @@ func _ready() -> void:
 		indicator.position = body.slots[i] + Vector3.UP * 2
 		conflicts.append(indicator)
 		walkers.append(walker)
+		view.add_excluded_object(walker.get_rid())
+	view.follow(walkers[local_slot].position, 0.0, 0.0)
 
 func _physics_process(delta: float) -> void:
 	tick += 1
@@ -96,12 +87,13 @@ func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
 		running[local_slot] = int(Input.is_physical_key_pressed(KEY_SHIFT))
 		directions[local_slot] = direction
+		view_angles[local_slot] = view.rotation.y
 		for i in members.size():
 			body.cooldown[i] = maxf(0, body.cooldown[i] - delta)
 			if not joined:
 				var walker := walkers[i]
 				var pace := RUN_SPEED if running[i] else WALK_SPEED
-				var move: Vector2 = directions[i].rotated(0.0 if wind_course else -atan2(7,9)) * pace
+				var move: Vector2 = directions[i].rotated(-view_angles[i]) * pace
 				walker.velocity.x = move.x + recoil[i].x
 				walker.velocity.z = move.y + recoil[i].z
 				walker.velocity.y -= walker.get_gravity().length() * delta
@@ -146,17 +138,17 @@ func _physics_process(delta: float) -> void:
 			send_state()
 	else:
 		var sprint := Input.is_physical_key_pressed(KEY_SHIFT)
-		if direction != sent_direction or sprint != sent_sprint or tick % 6 == 0:
-			movement.rpc_id(1, direction, sprint)
+		if direction != sent_direction or sprint != sent_sprint or (direction != Vector2.ZERO and sent_angle != view.rotation.y) or tick % 6 == 0:
+			movement.rpc_id(1, direction, sprint, view.rotation.y)
+			sent_angle = view.rotation.y
 			sent_direction = direction
 			sent_sprint = sprint
 		var now := Time.get_ticks_msec()
 		if now - last_sync_ms >= 1000:
 			last_sync_ms = now
 			request_state.rpc_id(1)
-	if stair_arm:
-		var focus: Vector3 = body.position if joined else walkers[local_slot].position
-		stair_arm.position = wind_course.camera_pivot(focus + Vector3.UP * 0.55, CAMERA_RADIUS + stair_arm.margin)
+	var focus: Vector3 = body.position if joined else walkers[local_slot].position
+	view.follow(focus, body.radius if joined else 0.0, delta)
 	var left := false
 	var right := false
 	for d: Vector2 in directions:
@@ -166,7 +158,7 @@ func _physics_process(delta: float) -> void:
 		conflicts[i].text = ("←" if directions[i].x < 0 else "→") if joined and left and right and directions[i].x != 0 else ""
 		prompts[i].modulate = Color.ORANGE_RED if tick < warn_until[i] else Color.WHITE
 		prompts[i].text = "Слишком далеко" if tick < warn_until[i] else ("✓" if votes[i] else ("E — взяться за руки" if i == local_slot and group_is_close() else ""))
-	$Overlay/Hud.text = "Игрок %d   •   Esc — выйти\n" % (local_slot+1)
+	$Overlay/Hud.text = "Игрок %d   •   Мышь — обзор   •   Esc — выйти\n" % (local_slot+1)
 	$Overlay/Hud.text += "A/D — поворот   Space — поднять соседа   X — разорвать" if joined else "WASD — ходьба   Shift — бег   Space — прыжок   E — соединиться (%d/%d)" % [votes.count(true), members.size()]
 
 	if not joined and not group_is_close():
@@ -188,12 +180,6 @@ func _process(delta: float) -> void:
 			var avatar := walkers[i].get_node("Player")
 			avatar.speed = first.velocities[i].lerp(next.velocities[i], weight)
 			avatar.grounded = first.grounded[i] if weight < 0.5 else next.grounded[i]
-	var focus: Vector3 = body.position if joined else walkers[local_slot].position
-	if stair_arm:
-		return
-	var offset := Vector3(7,6,9)
-	$Camera.position = $Camera.position.lerp(focus + offset, 1.0-exp(-16*delta))
-	$Camera.look_at($Camera.position-offset)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
@@ -212,9 +198,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			action.rpc_id(1, event.physical_keycode == KEY_E)
 
 @rpc("any_peer","unreliable_ordered")
-func movement(direction: Vector2, sprint: bool) -> void:
+func movement(direction: Vector2, sprint: bool, angle: float) -> void:
 	var id := multiplayer.get_remote_sender_id()
-	if multiplayer.is_server() and members.has(id) and direction.is_finite():
+	if multiplayer.is_server() and members.has(id) and direction.is_finite() and is_finite(angle):
+		view_angles[members[id].slot] = angle
 		running[members[id].slot] = int(sprint)
 		directions[members[id].slot] = direction.limit_length()
 

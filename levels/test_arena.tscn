@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://levels/meadow.tscn" id="Meadow"]
 [ext_resource type="Script" path="res://levels/sky_course.gd" id="Course"]
 [ext_resource type="Script" path="res://levels/outer_meadow.gd" id="Outer"]
+[ext_resource type="Script" path="res://player/orbit_camera.gd" id="Orbit"]
 [sub_resource type="StandardMaterial3D" id="FloorMat"]
 albedo_color = Color(0.26, 0.64, 0.105, 1)
 
@@ -62,7 +63,11 @@ shadow_enabled = true
 transform = Transform3D(-0.76604444, -0.26144528, 0.5872157, 0, 0.9135454, 0.40673664, -0.64278764, 0.31157833, -0.6998164, 0, 0, 0)
 light_energy = 0.65
 
-[node name="Camera" type="Camera3D" parent="." unique_id=162075577]
+[node name="View" type="SpringArm3D" parent="."]
+process_physics_priority = 10
+script = ExtResource("Orbit")
+
+[node name="Camera" type="Camera3D" parent="View" unique_id=162075577]
 current = true
 
 [node name="Overlay" type="CanvasLayer" parent="." unique_id=197924942]
