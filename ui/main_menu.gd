@@ -2,7 +2,8 @@ extends Control
 
 var peer: ENetMultiplayerPeer
 var members := {}
-const WIRE_VERSION := 12
+const WIRE_VERSION := 13
+const COURSES := [null, preload("res://levels/big_stair.gd"), preload("res://levels/amber_mine.gd"), preload("res://levels/music_box.gd")]
 var map_type := 0
 var status := ""
 var room_code := ""
@@ -19,12 +20,13 @@ func _ready() -> void:
 	$Center/Menu/Map.add_item("Карта · Луг")
 	$Center/Menu/Map.add_item("Карта · Big Stair")
 	$Center/Menu/Map.add_item("Карта · Янтарная шахта")
+	$Center/Menu/Map.add_item("Карта · Шкатулка приливов")
 	$Center/Menu/Map.item_selected.connect(func(index: int):
+		map_type = index
 		if peer and multiplayer.is_server():
-			map_type = index
 			publish()
 	)
-	$Center/Menu/Training.pressed.connect(func(): get_tree().change_scene_to_file("res://levels/test_arena.tscn"))
+	$Center/Menu/Training.pressed.connect(start_training)
 	$Center/Menu/Quit.pressed.connect(func(): get_tree().quit())
 	$Center/Menu/Host.pressed.connect(host_room)
 	$Center/Menu/Join.pressed.connect(join_room)
@@ -175,8 +177,8 @@ func room_state(roster: Dictionary, code: String, selected_map: int) -> void:
 	refresh()
 
 func refresh() -> void:
-	$Center/Menu/Map.visible = peer != null
-	$Center/Menu/Map.disabled = peer == null or not multiplayer.is_server()
+	$Center/Menu/Map.show()
+	$Center/Menu/Map.disabled = peer != null and not multiplayer.is_server()
 	$Center/Menu/Map.select(map_type)
 	for control in [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Training]:
 		control.visible = peer == null and searching.is_empty()
@@ -220,6 +222,20 @@ func _process(_delta: float) -> void:
 				connect_address(ip, port)
 				return
 
+func configure_course(scene: Node3D, selected_map: int, layout_seed: int) -> void:
+	if selected_map == 0:
+		return
+	for child_name in ["Meadow", "OuterMeadow", "Floor"]:
+		scene.get_node(child_name).free()
+	var course := scene.get_node("SkyCourse")
+	course.set_script(COURSES[selected_map])
+	course.set("layout_seed", layout_seed)
+
+func start_training() -> void:
+	var scene := preload("res://levels/test_arena.tscn").instantiate()
+	configure_course(scene, map_type, randi())
+	get_tree().change_scene_to_node(scene)
+
 func start_match() -> void:
 	if multiplayer.is_server() and members.size() >= 2 and members.values().all(func(m): return m.ready):
 		peer.refuse_new_connections = true
@@ -231,12 +247,7 @@ func open_arena(selected_map: int, layout_seed: int) -> void:
 		return
 	arena = preload("res://levels/test_arena.tscn").instantiate()
 	arena.set_script(preload("res://levels/network_arena.gd"))
-	if selected_map in [1, 2]:
-		for child_name in ["Meadow", "OuterMeadow", "Floor"]:
-			arena.get_node(child_name).free()
-		var course := arena.get_node("SkyCourse")
-		course.set_script(preload("res://levels/big_stair.gd") if selected_map == 1 else preload("res://levels/amber_mine.gd"))
-		course.set("layout_seed", layout_seed)
+	configure_course(arena, selected_map, layout_seed)
 	arena.name = "OnlineArena"
 	arena.members = members.duplicate(true)
 	var ids := members.keys()

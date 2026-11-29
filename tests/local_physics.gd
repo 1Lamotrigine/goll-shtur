@@ -48,4 +48,19 @@ func run() -> void:
 	await ticks(2)
 	var change: Vector3 = body.linear_velocity - before
 	check(change.dot(direction) > 0.05, "steering follows tilt in flight")
+	# Isolate rocking from the vertical motion of the entire chain.
+	body.global_transform = Transform3D(Basis.IDENTITY, Vector3.UP * 6)
+	body.linear_velocity = Vector3.UP * 4
+	body.angular_velocity = Vector3.ZERO
+	body.cooldown.fill(0)
+	body.request_pull(0)
+	check(not body.last_pull_boosted, "level ascent gives a normal pull")
+	body.angular_velocity = Vector3.LEFT
+	body.cooldown.fill(0)
+	body.request_pull(0)
+	check(body.last_pull_boosted, "rising target receives wave impulse")
+	body.angular_velocity = Vector3.RIGHT
+	body.cooldown.fill(0)
+	body.request_pull(0)
+	check(not body.last_pull_boosted, "descending edge gives a normal pull")
 	quit(1 if failures else 0)

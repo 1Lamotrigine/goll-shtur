@@ -8,7 +8,10 @@ var spent := {}
 
 func _ready() -> void:
 	var meadow := get_node("../Meadow")
-	for landing: Vector3 in LANDINGS:
+	# Both approaches meet on the shelf facing the first sky platform.
+	var approaches := [Vector3(3, 0.9, -8), Vector3(2, 2.2, -15),
+		Vector3(-5, 3.7, -16), Vector3(-8, 3.7, -7)]
+	for landing: Vector3 in approaches + LANDINGS:
 		for template in ["Spawn", "SpawnStone"]:
 			var copy := meadow.get_node(template).duplicate() as Node3D
 			add_child(copy)
@@ -17,7 +20,8 @@ func _ready() -> void:
 	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer or multiplayer.multiplayer_peer == null:
 		instruction = "Цепочка собрана\nQ W O P — рывки\nA/D — поворот · X — разрыв"
 	signboard(Vector3(-3, 0, 2), instruction)
-	signboard(Vector3(1, 0, -4), "↑\nЛетите к платформам")
+	signboard(Vector3(1, 0, -4), "Справа — ступени\nСлева — срезка")
+	signboard(Vector3(-4, 0, -3), "Сосед идёт вверх?\nДобавь рывок!\nЗолото — в такт")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 71031 # The same obstacle IDs and positions on every peer.
 	var start := Vector3.ZERO

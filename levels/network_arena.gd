@@ -217,9 +217,9 @@ func request_break() -> void:
 		break_chain(body.position)
 
 @rpc("authority","reliable")
-func remote_flash(target: int) -> void:
+func remote_flash(target: int, boosted: bool) -> void:
 	if joined:
-		body.flash_target(target)
+		body.flash_target(target, boosted)
 
 @rpc("authority","reliable")
 func remote_jump_flick(slot: int) -> void:
@@ -236,7 +236,7 @@ func act(slot: int, link: bool) -> void:
 	if joined:
 		if not link:
 			if body.request_pull(slot) and not multiplayer.get_peers().is_empty():
-				remote_flash.rpc((slot + 1) % walkers.size())
+				remote_flash.rpc((slot + 1) % walkers.size(), body.last_pull_boosted)
 	elif link:
 		if not group_is_close():
 			votes.fill(false)

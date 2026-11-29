@@ -31,9 +31,12 @@ var local_slot := 0
 var arrow: Node3D
 var avatars: Array[Node3D] = []
 
-func flash_target(target: int) -> void:
+var last_pull_boosted := false
+const WAVE_BONUS := 0.35
+
+func flash_target(target: int, boosted := false) -> void:
 	avatars[posmod(target - 1, avatars.size())].flick_arm()
-	var flash := CUES.ring(self, slots[target] + Vector3.DOWN * 0.42, Color.WHITE)
+	var flash := CUES.ring(self, slots[target] + Vector3.DOWN * 0.42, Color("#ffd054") if boosted else Color.WHITE)
 	var tween := create_tween()
 	tween.tween_property(flash, "scale", Vector3.ONE * 1.65, 0.18)
 	tween.tween_callback(flash.queue_free)
@@ -55,7 +58,7 @@ func _ready() -> void:
 	add_child(turn_arc)
 	spawn = global_transform
 	arrow = CUES.arrow(self)
-	pull_accepted.connect(func(_source, target): flash_target(target))
+	pull_accepted.connect(func(_source, target): flash_target(target, last_pull_boosted))
 	cooldown.resize(color_slots.size())
 	counts.resize(color_slots.size())
 	for i in color_slots.size():
@@ -92,7 +95,11 @@ func request_pull(source: int) -> bool:
 		return false
 	var target := (source + 1) % color_slots.size()
 	var tilt_direction := global_basis.y.slide(Vector3.UP)
-	apply_impulse(Vector3.UP * jump_impulse, global_basis * slots[target])
+	var offset := global_basis * slots[target]
+	var edge_rise := angular_velocity.cross(offset).y
+	last_pull_boosted = edge_rise > 0.65 and linear_velocity.y + edge_rise > 0.0
+	var strength := jump_impulse * (1.0 + WAVE_BONUS if last_pull_boosted else 1.0)
+	apply_impulse(Vector3.UP * strength, offset)
 	# Apply steering at the center so it does not add a separate torque.
 	apply_central_impulse(tilt_direction * jump_impulse * horizontal_thrust)
 	cooldown[source] = min_press_interval
