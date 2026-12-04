@@ -224,7 +224,9 @@ func build_ui() -> void:
 
 	var top_row := HBoxContainer.new()
 	top_row.add_theme_constant_override("separation", 6)
-	top.add_child(top_row)
+	var toolbar := VBoxContainer.new()
+	top.add_child(toolbar)
+	toolbar.add_child(top_row)
 
 	var brand := Label.new()
 	brand.text = "Редактор"
@@ -261,19 +263,20 @@ func build_ui() -> void:
 	undo_btn = add_btn(top_row, "↶", undo, "Отменить (Ctrl+Z)")
 	redo_btn = add_btn(top_row, "↷", redo, "Повторить (Ctrl+Y)")
 
-	top_row.add_child(VSeparator.new())
-	mode_buttons[ToolMode.MOVE] = add_btn(top_row, "Перем (W)", func(): set_tool_mode(ToolMode.MOVE), "Перемещение осями (W)")
-	mode_buttons[ToolMode.ROTATE] = add_btn(top_row, "Повор (E)", func(): set_tool_mode(ToolMode.ROTATE), "Поворот осями (E)")
-	mode_buttons[ToolMode.SCALE] = add_btn(top_row, "Масшт (R)", func(): set_tool_mode(ToolMode.SCALE), "Масштаб осями (R)")
-	mode_buttons[ToolMode.PLACE] = add_btn(top_row, "Кисть (P)", func(): set_tool_mode(ToolMode.PLACE), "Ставить выбранный объект кликом по поверхности (P)")
+	var tools_row := HBoxContainer.new()
+	toolbar.add_child(tools_row)
+	mode_buttons[ToolMode.MOVE] = add_btn(tools_row, "Двигать", func(): set_tool_mode(ToolMode.MOVE), "Перемещение осями (W)")
+	mode_buttons[ToolMode.ROTATE] = add_btn(tools_row, "Повернуть", func(): set_tool_mode(ToolMode.ROTATE), "Поворот осями (E)")
+	mode_buttons[ToolMode.SCALE] = add_btn(tools_row, "Размер", func(): set_tool_mode(ToolMode.SCALE), "Масштаб осями (R)")
+	mode_buttons[ToolMode.PLACE] = add_btn(tools_row, "Кисть", func(): set_tool_mode(ToolMode.PLACE), "Ставить выбранный объект кликом по поверхности (P)")
 
-	top_row.add_child(VSeparator.new())
+	tools_row.add_child(VSeparator.new())
 	snap_check = CheckBox.new()
 	snap_check.text = "Шаг"
 	snap_check.button_pressed = snap_enabled
 	snap_check.focus_mode = Control.FOCUS_NONE
 	snap_check.toggled.connect(func(on: bool): snap_enabled = on)
-	top_row.add_child(snap_check)
+	tools_row.add_child(snap_check)
 
 	snap_pick = OptionButton.new()
 	snap_pick.focus_mode = Control.FOCUS_NONE
@@ -281,10 +284,10 @@ func build_ui() -> void:
 		snap_pick.add_item("%.1fм" % s if s < 1.0 else "%dм" % int(s))
 	snap_pick.select(1)
 	snap_pick.item_selected.connect(func(idx: int): snap_step = SNAP_STEPS[idx])
-	top_row.add_child(snap_pick)
+	tools_row.add_child(snap_pick)
 
-	helpers_btn = add_btn(top_row, "Зоны (H)", toggle_helpers, "Сетка, векторы ветра, радиусы мин (H)")
-	ghost_btn = add_btn(top_row, "Полигон (V)", toggle_ghost, "Показать масштаб связанного Полигона Ø4.8м и радиус связки 4.5м (V)")
+	helpers_btn = add_btn(tools_row, "Зоны", toggle_helpers, "Сетка, векторы ветра, радиусы мин (H)")
+	ghost_btn = add_btn(tools_row, "Полигон", toggle_ghost, "Показать масштаб связанного Полигона Ø4.8м и радиус связки 4.5м (V)")
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -297,7 +300,7 @@ func build_ui() -> void:
 	play_mode_pick.add_item("Полигон (соло)")
 	top_row.add_child(play_mode_pick)
 
-	var play_btn := add_btn(top_row, "▶ Тест (F5)", launch_playtest, "Запустить уровень на тест (F5). F9 вернёт обратно в редактор.")
+	var play_btn := add_btn(top_row, "▶ Играть", launch_playtest, "Запустить уровень на тест (F5). F9 вернёт обратно в редактор.")
 	var play_style := styled_panel(Color("#1d7a64"), 6, ACCENT)
 	play_btn.add_theme_stylebox_override("normal", play_style)
 	play_btn.add_theme_stylebox_override("hover", styled_panel(Color("#25967b"), 6, ACCENT))
@@ -309,7 +312,7 @@ func build_ui() -> void:
 	left.add_theme_stylebox_override("panel", styled_panel(BG_PANEL, 8))
 	left.anchor_bottom = 1.0
 	left.offset_left = 8
-	left.offset_top = 54
+	left.offset_top = 94
 	left.offset_right = 256
 	left.offset_bottom = -36
 	ui.add_child(left)
@@ -318,7 +321,7 @@ func build_ui() -> void:
 	left_v.add_theme_constant_override("separation", 6)
 	left.add_child(left_v)
 
-	left_v.add_child(make_header("ПАЛИТРА ОБЪЕКТОВ (1–0)"))
+	left_v.add_child(make_header("Добавить объект"))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 5)
@@ -327,19 +330,19 @@ func build_ui() -> void:
 	for entry in PALETTE:
 		var kind: String = entry.id
 		var b := Button.new()
-		b.text = "[%s] %s" % [entry.key, entry.label]
+		b.text = entry.label
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.tooltip_text = "Клик — создать перед камерой; в режиме «Кисть (P)» — выбрать для штамповки"
+		b.tooltip_text = "Клик — создать перед камерой; в режиме «Кисть» — выбрать для штамповки"
 		b.pressed.connect(func(): on_palette_clicked(kind))
 		b.add_theme_color_override("font_color", Color(0.92, 0.96, 0.98))
 		grid.add_child(b)
 		palette_buttons[kind] = b
 
-	add_btn(left_v, "◎ Выбрать точку Старта (Spawn)", func(): select_index(-1), "Переместить начальную точку спавна игроков")
+	add_btn(left_v, "Точка старта", func(): select_index(-1), "Переместить начальную точку спавна игроков")
 
 	left_v.add_child(HSeparator.new())
-	left_v.add_child(make_header("БЫСТРЫЕ ПРЕСЕТЫ"))
+	left_v.add_child(make_header("Готовые конструкции"))
 	var presets := GridContainer.new()
 	presets.columns = 2
 	presets.add_theme_constant_override("h_separation", 5)
@@ -351,7 +354,7 @@ func build_ui() -> void:
 	add_btn(presets, "Опора + Ветер", func(): spawn_preset("vent_pillar"), "Колонна с восходящим потоком")
 
 	left_v.add_child(HSeparator.new())
-	left_v.add_child(make_header("СПИСОК ОБЪЕКТОВ"))
+	left_v.add_child(make_header("Объекты уровня"))
 	outliner_search = LineEdit.new()
 	outliner_search.placeholder_text = "Фильтр по типу / тексту..."
 	outliner_search.text_changed.connect(func(_t): refresh_outliner())
@@ -378,7 +381,7 @@ func build_ui() -> void:
 	right.anchor_right = 1.0
 	right.anchor_bottom = 1.0
 	right.offset_left = -296
-	right.offset_top = 54
+	right.offset_top = 94
 	right.offset_right = -8
 	right.offset_bottom = -36
 	ui.add_child(right)
@@ -405,7 +408,7 @@ func build_ui() -> void:
 	bottom.add_child(bot_row)
 
 	status_left = Label.new()
-	status_left.text = "ПКМ+WASD/QE полёт · СКМ орбита · ЛКМ выбор · W/E/R гизмо · Ctrl+D дубл · G на пол · F фокус · V полигон · F5 тест"
+	status_left.text = "Выберите объект и потяните за цветную ось."
 	status_left.add_theme_font_size_override("font_size", 12)
 	status_left.add_theme_color_override("font_color", Color(0.72, 0.80, 0.86))
 	status_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -971,7 +974,10 @@ func build_map_inspector() -> void:
 		var k := str(it.get("type", "block"))
 		counts[k] = counts.get(k, 0) + 1
 	inspector_box.add_child(HSeparator.new())
-	inspector_box.add_child(make_header("СТАТИСТИКА"))
+	var details := FoldableContainer.new()
+	details.title = "Сведения об уровне"
+	details.folded = true
+	inspector_box.add_child(details)
 	var stats := Label.new()
 	stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stats.add_theme_font_size_override("font_size", 13)
@@ -981,7 +987,7 @@ func build_map_inspector() -> void:
 		counts.get("mine", 0), counts.get("checkpoint", 0), counts.get("finish", 0),
 		current_path if not current_path.is_empty() else "(не сохранён)",
 	]
-	inspector_box.add_child(stats)
+	details.add_child(stats)
 
 	inspector_box.add_child(HSeparator.new())
 	inspector_box.add_child(make_header("ПОДСКАЗКИ"))
@@ -989,7 +995,7 @@ func build_map_inspector() -> void:
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.add_theme_font_size_override("font_size", 12)
 	tip.add_theme_color_override("font_color", Color(0.7, 0.78, 0.84))
-	tip.text = "• Кликните по объекту в 3D или в списке слева, чтобы редактировать.\n• Нажмите V, чтобы видеть масштаб Полигона (Ø 4.8 м) и дистанцию связки (4.5 м).\n• Удерживайте Alt при перетаскивании осей для плавного шага без сетки.\n• F5 запускает мгновенный тест с ботами; F9 возвращает сюда."
+	tip.text = "Выберите объект слева, чтобы добавить его на карту. Нажмите «Играть», чтобы пройти уровень. F9 вернёт вас в редактор."
 	inspector_box.add_child(tip)
 
 func build_spawn_inspector() -> void:

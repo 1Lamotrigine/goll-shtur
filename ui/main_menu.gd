@@ -24,6 +24,8 @@ const DISCOVERY_PORT := 24568
 const COLORS := ["Красный", "Синий", "Оранжевый", "Зелёный", "Фиолетовый", "Жёлтый"]
 
 func _ready() -> void:
+	$Center/Menu.resized.connect(resize_card)
+	resize_card()
 	$Center/Menu/Network.pressed.connect(set_network_menu.bind(true))
 	$Center/Menu/Back.pressed.connect(set_network_menu.bind(false))
 	reload_map_list()
@@ -51,6 +53,9 @@ func _ready() -> void:
 	$Center/Menu/Port.prefix = "UDP "
 	$Center/Menu.custom_minimum_size.x = 340
 	refresh()
+
+func resize_card() -> void:
+	$Center/Card.custom_minimum_size = $Center/Menu.size + Vector2(44, 32)
 
 func set_network_menu(enabled: bool) -> void:
 	network_menu = enabled
@@ -215,6 +220,7 @@ func room_state(roster: Dictionary, code: String, selected_map: int) -> void:
 	refresh()
 
 func refresh() -> void:
+	$Center/Menu/Title.text = "Комната" if peer else ("Сетевая игра" if network_menu else "Gooner's Polygon Alpha")
 	$Center/Menu/Map.show()
 	$Center/Menu/Map.disabled = peer != null and not multiplayer.is_server()
 	$Center/Menu/Map.select(clampi(map_type, 0, maxi(0, $Center/Menu/Map.item_count - 1)))
