@@ -2,15 +2,21 @@ extends Control
 
 var peer: ENetMultiplayerPeer
 var members := {}
-const WIRE_VERSION := 14
+const WIRE_VERSION := 15
 const CustomCourse := preload("res://levels/custom_course.gd")
 const COURSES := [null, preload("res://levels/big_stair.gd")]
+const DEFAULT_PORT := 24567
+const CODE_ALPHABET := "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 var custom_maps: Array[Dictionary] = []
 var override_map_json := ""
 var map_type := 0
 var status := ""
 var network_menu := false
 var room_code := ""
+var host_ips: Array[Dictionary] = []
+var host_ip_index := 0
+var network_pick: OptionButton
+var copy_feedback_until := 0
 var discovery := PacketPeerUDP.new()
 var searching := ""
 var search_until := 0
@@ -48,9 +54,15 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(close_room.bind("Хост закрыл комнату"))
 	multiplayer.peer_disconnected.connect(remove_player)
 	$Center/Menu/Start.pressed.connect(start_match)
-	$Center/Menu/Copy.pressed.connect(func(): DisplayServer.clipboard_set(room_code))
-	$Center/Menu/Address.placeholder_text = "Код комнаты или IP:порт"
+	$Center/Menu/Copy.pressed.connect(copy_room_code)
+	$Center/Menu/Address.text_submitted.connect(func(_t): join_room())
+	$Center/Menu/Address.placeholder_text = "Код комнаты (или IP:порт)"
 	$Center/Menu/Port.prefix = "UDP "
+	network_pick = OptionButton.new()
+	network_pick.visible = false
+	network_pick.item_selected.connect(on_host_ip_selected)
+	$Center/Menu.add_child(network_pick)
+	$Center/Menu.move_child(network_pick, $Center/Menu/Copy.get_index())
 	$Center/Menu.custom_minimum_size.x = 340
 	refresh()
 
@@ -81,6 +93,120 @@ func open_editor() -> void:
 		var editor: Node3D = load("res://ui/level_editor.gd").new()
 		get_tree().change_scene_to_node(editor)
 
+func copy_room_code() -> void:
+	if room_code.is_empty():
+		return
+	DisplayServer.clipboard_set(room_code)
+	copy_feedback_until = Time.get_ticks_msec() + 2000
+	$Center/Menu/Copy.text = "Скопировано: " + room_code
+
+func on_host_ip_selected(index: int) -> void:
+	host_ip_index = clampi(index, 0, maxi(0, host_ips.size() - 1))
+	update_host_room_code()
+	if peer and multiplayer.is_server():
+		publish()
+
+func update_host_room_code() -> void:
+	var port := int($Center/Menu/Port.value)
+	var ip := str(host_ips[host_ip_index].ip) if host_ip_index < host_ips.size() else "127.0.0.1"
+	room_code = encode_room_code(ip, port)
+	status = "Код комнаты: %s\nАдрес: %s:%d" % [room_code, ip, port]
+
+static func interface_score(iface_name: String, ip: String) -> int:
+	var low := iface_name.to_lower()
+	var score := 0
+	for virt in ["docker", "br-", "veth", "virbr", "vmnet", "vbox", "wsl", "podman", "vethernet", "loopback"]:
+		if virt in low:
+			score -= 100
+	if ip.begins_with("192.168."):
+		score += 45
+	elif ip.begins_with("26.") or ip.begins_with("25."):
+		score += 40
+	elif ip.begins_with("100."):
+		var second := ip.get_slice(".", 1).to_int()
+		score += 40 if second >= 64 and second <= 127 else 15
+	elif ip.begins_with("10."):
+		score += 32
+	elif ip.begins_with("172."):
+		score += 10
+	else:
+		score += 20
+	return score
+
+static func discover_host_ips() -> Array[Dictionary]:
+	var seen := {}
+	var list: Array[Dictionary] = []
+	for iface in IP.get_local_interfaces():
+		var iname := str(iface.get("friendly", iface.get("name", "")))
+		var raw_name := str(iface.get("name", iname))
+		for address: String in iface.get("addresses", []):
+			if "." in address and not ":" in address and not address.begins_with("127.") and not address.begins_with("169.254."):
+				if not seen.has(address):
+					seen[address] = true
+					list.append({
+						"ip": address,
+						"name": iname if not iname.is_empty() else raw_name,
+						"score": interface_score(raw_name + " " + iname, address),
+					})
+	if list.is_empty():
+		list.append({"ip": "127.0.0.1", "name": "localhost", "score": 0})
+	list.sort_custom(func(a: Dictionary, b: Dictionary): return int(a.score) > int(b.score))
+	return list
+
+static func encode_room_code(ip: String, port: int) -> String:
+	var parts := ip.split(".")
+	if parts.size() != 4:
+		return ""
+	var a := parts[0].to_int() & 255
+	var b := parts[1].to_int() & 255
+	var c := parts[2].to_int() & 255
+	var d := parts[3].to_int() & 255
+	var ip_int: int = (a << 24) | (b << 16) | (c << 8) | d
+	var bits: int
+	var length: int
+	if port == DEFAULT_PORT:
+		var chk: int = ((ip_int * 2654435761) >> 24) & 255
+		bits = (ip_int << 8) | chk
+		length = 8
+	else:
+		var p := port & 65535
+		var chk: int = (((ip_int ^ (p * 40503)) * 2654435761) >> 25) & 127
+		bits = (ip_int << 23) | (p << 7) | chk
+		length = 11
+	var raw := ""
+	for i in range(length - 1, -1, -1):
+		raw += CODE_ALPHABET[(bits >> (i * 5)) & 31]
+	return raw.substr(0, 4) + "-" + raw.substr(4) if length == 8 else raw.substr(0, 4) + "-" + raw.substr(4, 4) + "-" + raw.substr(8)
+
+static func decode_room_code(code: String) -> Dictionary:
+	var clean := code.strip_edges().to_upper().replace("-", "").replace(" ", "")
+	if clean.length() != 8 and clean.length() != 11:
+		return {"ok": false, "bad_code": false}
+	var bits: int = 0
+	for ch in clean:
+		var mapped: String = "0" if ch == "O" else ("1" if ch == "I" or ch == "L" else ch)
+		var idx := CODE_ALPHABET.find(mapped)
+		if idx < 0:
+			return {"ok": false, "bad_code": false}
+		bits = (bits << 5) | idx
+	var ip_int: int
+	var port: int
+	var valid := false
+	if clean.length() == 8:
+		ip_int = (bits >> 8) & 0xFFFFFFFF
+		var chk: int = bits & 255
+		valid = chk == (((ip_int * 2654435761) >> 24) & 255)
+		port = DEFAULT_PORT
+	else:
+		ip_int = (bits >> 23) & 0xFFFFFFFF
+		port = (bits >> 7) & 65535
+		var chk: int = bits & 127
+		valid = chk == ((((ip_int ^ (port * 40503)) * 2654435761) >> 25) & 127) and port > 0
+	if not valid:
+		return {"ok": false, "bad_code": true}
+	var ip_str := "%d.%d.%d.%d" % [(ip_int >> 24) & 255, (ip_int >> 16) & 255, (ip_int >> 8) & 255, ip_int & 255]
+	return {"ok": true, "ip": ip_str, "port": port}
+
 func host_room() -> void:
 	var candidate := ENetMultiplayerPeer.new()
 	if candidate.create_server(int($Center/Menu/Port.value), COLORS.size() - 1) != OK:
@@ -94,17 +220,34 @@ func host_room() -> void:
 				if "." in address and not address.begins_with("127."):
 					discovery.join_multicast_group(DISCOVERY_GROUP, interface.name)
 					break
-	room_code = "%06d" % randi_range(0, 999999) if discovery_available else ""
+	host_ips = discover_host_ips()
+	host_ip_index = 0
+	network_pick.clear()
+	for entry in host_ips:
+		network_pick.add_item("Сеть: %s (%s)" % [entry.ip, entry.name])
+	network_pick.select(0)
 	peer = candidate
 	multiplayer.multiplayer_peer = peer
-	status = "Код комнаты " + room_code if discovery_available else "Поиск по коду недоступен"
-	for address in IP.get_local_addresses():
-		if "." in address and not address.begins_with("127.") and not ":" in address:
-			status += "\nАдрес для входа: %s:%d" % [address, int($Center/Menu/Port.value)]
+	update_host_room_code()
 	add_player(1, $Center/Menu/Nick.text)
 
 func join_room() -> void:
 	var address: String = $Center/Menu/Address.text.strip_edges()
+	if address.is_empty():
+		status = "Введите код комнаты или IP:порт"
+		refresh()
+		return
+	# 1. Direct Base32 room code (works on LAN, Wi-Fi, VPN, Radmin, Tailscale, Internet).
+	if not "." in address and not ":" in address:
+		var decoded := decode_room_code(address)
+		if decoded.ok:
+			connect_address(str(decoded.ip), int(decoded.port))
+			return
+		if decoded.bad_code:
+			status = "Неверный код комнаты — проверьте символы"
+			refresh()
+			return
+	# 2. Legacy 6-digit LAN broadcast discovery fallback.
 	if address.length() == 6 and address.is_valid_int() and address == "%06d" % address.to_int():
 		if discovery.bind(0, "0.0.0.0") != OK:
 			status = "Не удалось открыть поиск"
@@ -116,6 +259,7 @@ func join_room() -> void:
 			status = "Поиск комнаты в локальной сети…"
 		refresh()
 		return
+	# 3. Raw IP or IP:port.
 	var port := int($Center/Menu/Port.value)
 	if address.count(":") == 1:
 		var port_text := address.get_slice(":", 1)
@@ -139,6 +283,8 @@ func close_room(message: String) -> void:
 	discovery.close()
 	searching = ""
 	room_code = ""
+	host_ips.clear()
+	copy_feedback_until = 0
 	if peer:
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 		peer.close()
@@ -233,6 +379,10 @@ func refresh() -> void:
 	$Center/Menu/Ready.visible = peer != null and members.has(multiplayer.get_unique_id())
 	$Center/Menu/Leave.visible = peer != null or not searching.is_empty()
 	$Center/Menu/Copy.visible = not room_code.is_empty()
+	if copy_feedback_until == 0 or Time.get_ticks_msec() >= copy_feedback_until:
+		$Center/Menu/Copy.text = "Скопировать код комнаты"
+	if network_pick:
+		network_pick.visible = peer != null and multiplayer.is_server() and host_ips.size() > 1
 	$Center/Menu/Start.visible = peer != null and multiplayer.is_server()
 	$Center/Menu/Start.disabled = members.size() < 2 or not members.values().all(func(m): return m.ready)
 	var lines := PackedStringArray([status])
@@ -248,15 +398,24 @@ func refresh() -> void:
 	$Center/Menu/Roster.text = "\n".join(lines)
 
 func _process(_delta: float) -> void:
+	if copy_feedback_until > 0 and Time.get_ticks_msec() >= copy_feedback_until:
+		copy_feedback_until = 0
+		$Center/Menu/Copy.text = "Скопировать код комнаты"
 	if not discovery.is_bound():
 		return
 	var now := Time.get_ticks_msec()
 	if not searching.is_empty() and now >= search_until:
-		close_room("Комната не найдена. Введите адрес IP:порт с экрана хоста.")
+		close_room("Комната не найдена. Введите код комнаты или IP:порт хоста.")
 		return
 	if not searching.is_empty() and now >= next_query:
 		next_query = now + 500
-		for destination in [DISCOVERY_GROUP, "255.255.255.255", "127.0.0.1"]:
+		var targets := [DISCOVERY_GROUP, "255.255.255.255", "127.0.0.1"]
+		for entry in discover_host_ips():
+			var ip_str := str(entry.ip)
+			var p := ip_str.split(".")
+			if p.size() == 4:
+				targets.append("%s.%s.%s.255" % [p[0], p[1], p[2]])
+		for destination in targets:
 			if discovery.set_dest_address(destination, DISCOVERY_PORT) == OK:
 				discovery.put_packet(("GP1?" + searching).to_ascii_buffer())
 	for i in mini(32, discovery.get_available_packet_count()):

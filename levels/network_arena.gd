@@ -2,10 +2,24 @@ extends Node3D
 
 var members: Dictionary
 var walkers: Array[CharacterBody3D] = []
-const WALK_SPEED := 5.0
-const RUN_SPEED := 8.5
+const WALK_SPEED := 5.5
+const RUN_SPEED := 8.8
+const JUMP_SPEED := 7.6
+const COYOTE_TIME := 0.13
+const JUMP_BUFFER_TIME := 0.13
+const GROUND_ACCEL := 48.0
+const GROUND_DECEL := 52.0
+const AIR_ACCEL := 24.0
 var running := PackedByteArray()
 var directions := []
+var horiz_vel: Array[Vector2] = []
+var coyote_time := PackedFloat32Array()
+var jump_buffer := PackedFloat32Array()
+var peer_for_slot := {}
+var client_auth_seq := PackedInt32Array()
+var local_auth_seq := 0
+var remote_velocities := PackedVector3Array()
+var remote_grounded := PackedByteArray()
 @export_range(1.0, 10.0, 0.1) var link_distance := 4.5
 var votes := []
 var joined := false
@@ -77,6 +91,16 @@ func _ready() -> void:
 	running.resize(members.size())
 	directions.resize(members.size())
 	directions.fill(Vector2.ZERO)
+	horiz_vel.resize(members.size())
+	horiz_vel.fill(Vector2.ZERO)
+	coyote_time.resize(members.size())
+	jump_buffer.resize(members.size())
+	client_auth_seq.resize(members.size())
+	remote_velocities.resize(members.size())
+	remote_grounded.resize(members.size())
+	for id in members:
+		if not members[id].get("bot", false):
+			peer_for_slot[members[id].slot] = id
 	votes.resize(members.size())
 	votes.fill(false)
 	local_slot = members[multiplayer.get_unique_id()].slot
@@ -87,6 +111,7 @@ func _ready() -> void:
 	body.set_physics_process(false)
 	for i in members.size():
 		var walker := CharacterBody3D.new()
+		walker.floor_snap_length = 0.35
 		add_child(walker)
 		walker.position = body.spawn.origin + body.slots[i]
 		var shape := CollisionShape3D.new()
@@ -137,27 +162,12 @@ func _physics_process(delta: float) -> void:
 		for i in members.size():
 			body.cooldown[i] = maxf(0, body.cooldown[i] - delta)
 			if not joined:
-				var walker := walkers[i]
-				var pace := RUN_SPEED if running[i] else WALK_SPEED
-				var move: Vector2 = directions[i].rotated(-view_angles[i]) * pace
-				walker.velocity.x = move.x + recoil[i].x
-				walker.velocity.z = move.y + recoil[i].z
-				walker.velocity.y -= walker.get_gravity().length() * body.UNLINKED_GRAVITY_SCALE * delta
-				if wind_course:
-					var wind: Vector3 = wind_course.wind_at(walker.position)
-					walker.velocity += Vector3(wind.x, wind.y * delta, wind.z)
-				walker.move_and_slide()
-				for collision_index in walker.get_slide_collision_count():
-					var normal := walker.get_slide_collision(collision_index).get_normal()
-					if recoil[i].dot(normal) < 0:
-						recoil[i] = recoil[i].slide(normal)
-				recoil[i] = recoil[i].move_toward(Vector3.ZERO, delta * 11)
-				walker.get_node("Player").speed = walker.get_real_velocity()
-				walker.get_node("Player").grounded = walker.is_on_floor()
-				if walker.position.y < kill_y:
-					walker.position = body.spawn.origin + body.slots[i]
-					walker.velocity = Vector3.ZERO
-					recoil[i] = Vector3.ZERO
+				if is_remote_human(i):
+					var avatar := walkers[i].get_node("Player")
+					avatar.speed = remote_velocities[i]
+					avatar.grounded = remote_grounded[i] == 1
+				else:
+					simulate_walker(i, delta, i == local_slot and Input.is_physical_key_pressed(KEY_SPACE))
 		if joined:
 			if wind_course:
 				var wind: Vector3 = wind_course.wind_at(body.position)
@@ -184,11 +194,22 @@ func _physics_process(delta: float) -> void:
 			send_state()
 	else:
 		var sprint := Input.is_physical_key_pressed(KEY_SHIFT)
-		if direction != sent_direction or sprint != sent_sprint or (direction != Vector2.ZERO and sent_angle != view.rotation.y) or tick % 6 == 0:
-			movement.rpc_id(1, direction, sprint, view.rotation.y)
-			sent_angle = view.rotation.y
-			sent_direction = direction
-			sent_sprint = sprint
+		if not joined:
+			running[local_slot] = int(sprint)
+			directions[local_slot] = direction
+			view_angles[local_slot] = view.rotation.y
+			simulate_walker(local_slot, delta, Input.is_physical_key_pressed(KEY_SPACE))
+			if tick % 2 == 0 or direction != sent_direction or sprint != sent_sprint:
+				send_client_pose()
+				sent_angle = view.rotation.y
+				sent_direction = direction
+				sent_sprint = sprint
+		else:
+			if direction != sent_direction or sprint != sent_sprint or (direction != Vector2.ZERO and sent_angle != view.rotation.y) or tick % 6 == 0:
+				movement.rpc_id(1, direction, sprint, view.rotation.y)
+				sent_angle = view.rotation.y
+				sent_direction = direction
+				sent_sprint = sprint
 		var now := Time.get_ticks_msec()
 		if now - last_sync_ms >= 1000:
 			last_sync_ms = now
@@ -230,6 +251,8 @@ func _process(delta: float) -> void:
 		var weight := clampf((playback_tick - first.tick) / maxf(1, next.tick - first.tick), 0, 1)
 		body.transform = first.pose.interpolate_with(next.pose, weight)
 		for i in walkers.size():
+			if not joined and i == local_slot:
+				continue
 			walkers[i].position = first.positions[i].lerp(next.positions[i], weight)
 			var avatar := walkers[i].get_node("Player")
 			avatar.speed = first.velocities[i].lerp(next.velocities[i], weight)
@@ -250,10 +273,145 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		else:
 			request_break.rpc_id(1)
 	elif event.physical_keycode in [KEY_SPACE, KEY_E]:
-		if multiplayer.is_server():
-			act(local_slot, event.physical_keycode == KEY_E)
+		var link: bool = event.physical_keycode == KEY_E
+		if not joined and not link:
+			jump_buffer[local_slot] = JUMP_BUFFER_TIME
+		elif multiplayer.is_server():
+			act(local_slot, link)
 		else:
-			action.rpc_id(1, event.physical_keycode == KEY_E)
+			if link and not joined:
+				send_client_pose()
+			action.rpc_id(1, link)
+
+func is_remote_human(slot: int) -> bool:
+	return peer_for_slot.has(slot) and int(peer_for_slot[slot]) != 1
+
+func simulate_walker(slot: int, delta: float, holding_jump: bool) -> void:
+	var walker := walkers[slot]
+	var on_floor := walker.is_on_floor()
+	if on_floor:
+		coyote_time[slot] = COYOTE_TIME
+	else:
+		coyote_time[slot] = maxf(0.0, coyote_time[slot] - delta)
+	jump_buffer[slot] = maxf(0.0, jump_buffer[slot] - delta)
+
+	var pace := RUN_SPEED if running[slot] else WALK_SPEED
+	var target_move: Vector2 = directions[slot].rotated(-view_angles[slot]) * pace
+	var accel := (GROUND_ACCEL if target_move.length_squared() > 0.01 else GROUND_DECEL) if on_floor else AIR_ACCEL
+	horiz_vel[slot] = horiz_vel[slot].move_toward(target_move, accel * delta)
+	walker.velocity.x = horiz_vel[slot].x + recoil[slot].x
+	walker.velocity.z = horiz_vel[slot].y + recoil[slot].z
+
+	if jump_buffer[slot] > 0.0 and coyote_time[slot] > 0.0:
+		jump(slot)
+
+	var g: float = walker.get_gravity().length() * float(body.UNLINKED_GRAVITY_SCALE)
+	if walker.velocity.y > 0.0:
+		if not holding_jump:
+			g *= 2.4
+		elif walker.velocity.y < 1.2:
+			g *= 0.85
+		else:
+			g *= 1.35
+	else:
+		g *= 0.85 if walker.velocity.y > -1.2 else 1.85
+	walker.velocity.y -= g * delta
+
+	if wind_course:
+		var wind: Vector3 = wind_course.wind_at(walker.position)
+		walker.velocity += Vector3(wind.x, wind.y * delta, wind.z)
+	walker.move_and_slide()
+	for collision_index in walker.get_slide_collision_count():
+		var normal := walker.get_slide_collision(collision_index).get_normal()
+		if recoil[slot].dot(normal) < 0:
+			recoil[slot] = recoil[slot].slide(normal)
+	recoil[slot] = recoil[slot].move_toward(Vector3.ZERO, delta * 11.0)
+	walker.get_node("Player").speed = walker.get_real_velocity()
+	walker.get_node("Player").grounded = walker.is_on_floor()
+	if walker.position.y < kill_y:
+		walker.position = body.spawn.origin + body.slots[slot]
+		walker.velocity = Vector3.ZERO
+		horiz_vel[slot] = Vector2.ZERO
+		recoil[slot] = Vector3.ZERO
+		coyote_time[slot] = 0.0
+		jump_buffer[slot] = 0.0
+
+func send_client_pose() -> void:
+	var w := walkers[local_slot]
+	client_pose.rpc_id(1, local_auth_seq, w.position, w.get_real_velocity(), w.is_on_floor(), directions[local_slot], running[local_slot] == 1, view.rotation.y)
+
+@rpc("any_peer", "unreliable_ordered")
+func client_pose(seq: int, pos: Vector3, vel: Vector3, grounded: bool, direction: Vector2, sprint: bool, angle: float) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not members.has(id) or joined:
+		return
+	var slot: int = members[id].slot
+	if seq != client_auth_seq[slot]:
+		return
+	if not pos.is_finite() or not vel.is_finite() or not direction.is_finite() or not is_finite(angle):
+		return
+	walkers[slot].position = pos
+	remote_velocities[slot] = vel
+	remote_grounded[slot] = int(grounded)
+	view_angles[slot] = angle
+	running[slot] = int(sprint)
+	directions[slot] = direction.limit_length()
+
+@rpc("any_peer", "reliable")
+func client_jump_flick() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not members.has(id) or joined:
+		return
+	var slot: int = members[id].slot
+	remote_jump_flick(slot)
+	for peer_id in multiplayer.get_peers():
+		if peer_id != id:
+			remote_jump_flick.rpc_id(peer_id, slot)
+	if slot == leader_slot and bot_mode == "mirror":
+		for bot in bot_slots:
+			jump_buffer[bot] = JUMP_BUFFER_TIME
+
+@rpc("authority", "reliable")
+func override_local_walker(seq: int, pos: Vector3, vel: Vector3, rec: Vector3) -> void:
+	if joined:
+		show_walkers()
+	local_auth_seq = seq
+	var w := walkers[local_slot]
+	w.position = pos
+	w.velocity = vel
+	horiz_vel[local_slot] = Vector2.ZERO
+	recoil[local_slot] = rec
+	coyote_time[local_slot] = 0.0
+	jump_buffer[local_slot] = 0.0
+
+@rpc("authority", "reliable")
+func apply_local_impulse(vel_y: float, set_min_y: bool, add_recoil: Vector3) -> void:
+	if joined:
+		return
+	var w := walkers[local_slot]
+	if set_min_y:
+		w.velocity.y = maxf(w.velocity.y, vel_y)
+	else:
+		w.velocity.y += vel_y
+	recoil[local_slot] += add_recoil
+	coyote_time[local_slot] = 0.0
+
+@rpc("authority", "call_remote", "reliable")
+func sync_spawn(origin: Vector3) -> void:
+	body.spawn = Transform3D(Basis.IDENTITY, origin)
+
+func push_walker_override(slot: int, pos: Vector3, vel: Vector3, rec: Vector3) -> void:
+	walkers[slot].position = pos
+	walkers[slot].velocity = vel
+	horiz_vel[slot] = Vector2.ZERO
+	recoil[slot] = rec
+	coyote_time[slot] = 0.0
+	jump_buffer[slot] = 0.0
+	if is_remote_human(slot):
+		client_auth_seq[slot] += 1
+		remote_velocities[slot] = vel
+		remote_grounded[slot] = 0
+		override_local_walker.rpc_id(int(peer_for_slot[slot]), client_auth_seq[slot], pos, vel, rec)
 
 @rpc("any_peer","unreliable_ordered")
 func movement(direction: Vector2, sprint: bool, angle: float) -> void:
@@ -303,12 +461,8 @@ func act(slot: int, link: bool) -> void:
 		sync_bot_votes()
 		if votes.count(true) == members.size():
 			link_now()
-	elif walkers[slot].is_on_floor():
-		jump(slot)
-		if slot == leader_slot and bot_mode == "mirror":
-			for bot in bot_slots:
-				if walkers[bot].is_on_floor():
-					jump(bot)
+	elif not link:
+		jump_buffer[slot] = JUMP_BUFFER_TIME
 
 func link_now() -> void:
 	var center := Vector3.ZERO
@@ -318,10 +472,19 @@ func link_now() -> void:
 	set_joined()
 
 func jump(slot: int) -> void:
-	walkers[slot].velocity.y = 6.0
+	walkers[slot].velocity.y = JUMP_SPEED
+	coyote_time[slot] = 0.0
+	jump_buffer[slot] = 0.0
 	remote_jump_flick(slot)
-	if not multiplayer.get_peers().is_empty():
-		remote_jump_flick.rpc(slot)
+	if multiplayer.is_server():
+		if not multiplayer.get_peers().is_empty():
+			remote_jump_flick.rpc(slot)
+		if slot == leader_slot and bot_mode == "mirror":
+			for bot in bot_slots:
+				jump_buffer[bot] = JUMP_BUFFER_TIME
+	else:
+		send_client_pose()
+		client_jump_flick.rpc_id(1)
 
 func on_explosion(origin: Vector3) -> void:
 	if joined:
@@ -329,8 +492,12 @@ func on_explosion(origin: Vector3) -> void:
 		return
 	for i in walkers.size():
 		var impulse: Vector3 = $SkyCourse.blast_velocity(walkers[i].position, origin)
-		walkers[i].velocity.y += impulse.y
-		recoil[i] += Vector3(impulse.x, 0, impulse.z)
+		var rec := Vector3(impulse.x, 0, impulse.z)
+		if is_remote_human(i):
+			apply_local_impulse.rpc_id(int(peer_for_slot[i]), impulse.y, false, rec)
+		else:
+			walkers[i].velocity.y += impulse.y
+			recoil[i] += rec
 
 func on_checkpoint(pos: Vector3, title: String) -> void:
 	if not multiplayer.is_server():
@@ -339,6 +506,7 @@ func on_checkpoint(pos: Vector3, title: String) -> void:
 	if multiplayer.get_peers().is_empty():
 		announce("Чекпоинт: %s" % title, 3200)
 	else:
+		sync_spawn.rpc(body.spawn.origin)
 		announce.rpc("Чекпоинт: %s" % title, 3200)
 
 func on_finish(title: String) -> void:
@@ -363,12 +531,16 @@ func on_boost(target: Node3D, impulse: Vector3, kind: String) -> void:
 	elif target is CharacterBody3D and not joined:
 		var idx := walkers.find(target)
 		if idx >= 0:
-			if kind == "bounce":
-				walkers[idx].velocity.y = maxf(walkers[idx].velocity.y, impulse.y)
-				recoil[idx] += Vector3(impulse.x, 0.0, impulse.z)
+			var rec := Vector3(impulse.x, 0.0, impulse.z) * (1.0 if kind == "bounce" else 0.7)
+			var vy := impulse.y if kind == "bounce" else impulse.y * 0.7
+			if is_remote_human(idx):
+				apply_local_impulse.rpc_id(int(peer_for_slot[idx]), vy, kind == "bounce", rec)
+			elif kind == "bounce":
+				walkers[idx].velocity.y = maxf(walkers[idx].velocity.y, vy)
+				recoil[idx] += rec
 			else:
-				walkers[idx].velocity.y += impulse.y * 0.7
-				recoil[idx] += Vector3(impulse.x, 0.0, impulse.z) * 0.7
+				walkers[idx].velocity.y += vy
+				recoil[idx] += rec
 
 @rpc("authority", "call_local", "reliable")
 func announce(text: String, duration_ms := 3500) -> void:
@@ -380,12 +552,12 @@ func break_chain(origin: Vector3, blasted := false) -> void:
 		return
 	for i in walkers.size():
 		var point: Vector3 = body.to_global(body.slots[i])
-		walkers[i].position = point
 		var kick := (point - origin).normalized() * 4 + Vector3.UP * 2
 		if blasted:
 			kick = $SkyCourse.blast_velocity(point, origin)
-		walkers[i].velocity = body.linear_velocity + kick
-		recoil[i] = Vector3(walkers[i].velocity.x, 0, walkers[i].velocity.z)
+		var vel: Vector3 = body.linear_velocity + kick
+		var rec := Vector3(vel.x, 0, vel.z)
+		push_walker_override(i, point, vel, rec)
 	votes.fill(false)
 	show_walkers()
 
@@ -421,9 +593,14 @@ func send_state(recipient := 0) -> void:
 	var positions := PackedVector3Array()
 	var velocities := PackedVector3Array()
 	var grounded := PackedByteArray()
-	for walker in walkers:
-		velocities.append(walker.get_real_velocity())
-		grounded.append(int(walker.is_on_floor()))
+	for i in walkers.size():
+		var walker := walkers[i]
+		if is_remote_human(i):
+			velocities.append(remote_velocities[i])
+			grounded.append(remote_grounded[i])
+		else:
+			velocities.append(walker.get_real_velocity())
+			grounded.append(int(walker.is_on_floor()))
 		positions.append(walker.position)
 	var state := [positions, velocities, grounded, body.transform, votes, joined, directions, warn_until, tick, body.turn_rate]
 	if recipient:
@@ -451,7 +628,10 @@ func apply_snapshot(positions: PackedVector3Array, velocities: PackedVector3Arra
 	last_snapshot_tick = host_tick
 	last_sync_ms = Time.get_ticks_msec()
 	body.turn_rate = turn_rate
+	var my_dir: Vector2 = directions[local_slot]
 	directions = inputs
+	if not joined:
+		directions[local_slot] = my_dir
 	for i in walkers.size():
 		warn_until[i] = tick + maxi(0, warnings[i] - host_tick)
 	var snap := frames.is_empty() or joined != linked or host_tick - playback_tick > 30
@@ -459,6 +639,8 @@ func apply_snapshot(positions: PackedVector3Array, velocities: PackedVector3Arra
 		var prior := frames.back() as Dictionary
 		snap = prior.pose.origin.distance_to(pose.origin) > 8
 		for i in walkers.size():
+			if not joined and i == local_slot:
+				continue
 			if prior.positions[i].distance_to(positions[i]) > 8:
 				snap = true
 				break
@@ -467,6 +649,8 @@ func apply_snapshot(positions: PackedVector3Array, velocities: PackedVector3Arra
 		playback_tick = host_tick - PLAYBACK_DELAY
 		body.transform = pose
 		for i in walkers.size():
+			if not linked and not joined and i == local_slot and received:
+				continue
 			walkers[i].position = positions[i]
 	frames.append({"tick": host_tick, "positions": positions, "pose": pose,
 		"velocities": velocities, "grounded": grounded})
@@ -542,9 +726,8 @@ func sync_bot_votes() -> void:
 
 func place_around(slots: Array, anchor: Vector3) -> void:
 	for slot in slots:
-		walkers[slot].position = anchor + (bot_offset(slot) if slot != leader_slot else Vector3.ZERO) + Vector3.UP * 0.3
-		walkers[slot].velocity = Vector3.ZERO
-		recoil[slot] = Vector3.ZERO
+		var dst := anchor + (bot_offset(slot) if slot != leader_slot else Vector3.ZERO) + Vector3.UP * 0.3
+		push_walker_override(slot, dst, Vector3.ZERO, Vector3.ZERO)
 
 # --- DevTools: commands -----------------------------------------------------
 
@@ -595,9 +778,7 @@ func run_dev(command: String, value: Variant, from_slot: int) -> void:
 				show_walkers()
 			body.global_transform = body.spawn
 			for i in walkers.size():
-				walkers[i].position = body.spawn.origin + body.slots[i]
-				walkers[i].velocity = Vector3.ZERO
-				recoil[i] = Vector3.ZERO
+				push_walker_override(i, body.spawn.origin + body.slots[i], Vector3.ZERO, Vector3.ZERO)
 			votes.fill(false)
 		"force_link":
 			if not joined:
