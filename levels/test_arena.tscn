@@ -18,16 +18,64 @@ size = Vector3(320, 0.5, 320)
 size = Vector3(320, 0.5, 320)
 
 [sub_resource type="ProceduralSkyMaterial" id="Day"]
-sky_top_color = Color(0.23,0.59,0.94,1)
-sky_horizon_color = Color(0.83,0.93,1,1)
+sky_top_color = Color(0.18, 0.5, 0.88, 1)
+sky_horizon_color = Color(0.76, 0.91, 0.98, 1)
+sky_curve = 0.12
+ground_bottom_color = Color(0.28, 0.44, 0.48, 1)
+ground_horizon_color = Color(0.68, 0.83, 0.86, 1)
+ground_curve = 0.04
+sun_angle_max = 26.0
+sun_curve = 0.09
+energy_multiplier = 1.08
+
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("Day")
+
 [sub_resource type="Environment" id="Air"]
 background_mode = 2
 sky = SubResource("Sky")
-ambient_light_source = 2
-ambient_light_color = Color(0.91,0.96,1,1)
-ambient_light_energy = 0.55
+ambient_light_source = 3
+ambient_light_color = Color(0.84, 0.93, 1, 1)
+ambient_light_sky_contribution = 0.82
+ambient_light_energy = 0.72
+reflected_light_source = 2
+tonemap_mode = 4
+tonemap_exposure = 1.06
+tonemap_agx_contrast = 1.22
+ssao_enabled = true
+ssao_radius = 1.15
+ssao_intensity = 1.35
+ssao_power = 1.45
+ssao_detail = 0.45
+ssao_horizon = 0.08
+ssao_light_affect = 0.22
+glow_enabled = true
+glow_levels/1 = 0.0
+glow_levels/2 = 0.75
+glow_levels/3 = 0.55
+glow_levels/4 = 0.28
+glow_levels/5 = 0.12
+glow_normalized = true
+glow_intensity = 0.42
+glow_strength = 0.82
+glow_bloom = 0.06
+glow_blend_mode = 1
+glow_hdr_threshold = 1.05
+glow_hdr_scale = 1.8
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.76, 0.89, 0.98, 1)
+fog_light_energy = 1.05
+fog_sun_scatter = 0.28
+fog_aerial_perspective = 0.65
+fog_sky_affect = 0.22
+fog_depth_curve = 1.25
+fog_depth_begin = 52.0
+fog_depth_end = 270.0
+adjustment_enabled = true
+adjustment_brightness = 1.02
+adjustment_contrast = 1.04
+adjustment_saturation = 1.1
 [node name="TestArena" type="Node3D" unique_id=732592907]
 script = ExtResource("Arena")
 
@@ -57,11 +105,22 @@ script = ExtResource("Controller")
 
 [node name="Sun" type="DirectionalLight3D" parent="." unique_id=1409297299]
 transform = Transform3D(0.90630776, 0.36599818, -0.21130912, 0, 0.49999997, 0.86602545, 0.42261827, -0.7848856, 0.45315385, 0, 0, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 1.32
+light_angular_distance = 0.75
 shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.5
+shadow_blur = 1.6
+directional_shadow_blend_splits = true
+directional_shadow_fade_start = 0.82
+directional_shadow_max_distance = 180.0
 
 [node name="Fill" type="DirectionalLight3D" parent="." unique_id=1066087400]
 transform = Transform3D(-0.76604444, -0.26144528, 0.5872157, 0, 0.9135454, 0.40673664, -0.64278764, 0.31157833, -0.6998164, 0, 0, 0)
-light_energy = 0.65
+light_color = Color(0.68, 0.84, 1, 1)
+light_energy = 0.32
+sky_mode = 1
 
 [node name="View" type="SpringArm3D" parent="."]
 process_physics_priority = 10

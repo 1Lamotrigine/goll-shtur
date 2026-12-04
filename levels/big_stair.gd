@@ -10,6 +10,7 @@ var layout_seed: int
 var vents: Array[Node3D] = []
 
 func _ready() -> void:
+	setup_environment()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = layout_seed
 	var edge := 11.0
@@ -55,6 +56,47 @@ func _ready() -> void:
 			block(Vector3(0, (top + ceiling)/2, edge - 0.25),
 				Vector3(WIDTH + 1.6, ceiling - top, 0.5), wall_color)
 	signboard(Vector3(-3, 0, 2), "Big Stair\nE — взяться за руки\nПоднимайтесь по ступеням")
+
+func setup_environment() -> void:
+	var env_node := get_node_or_null("../Daylight") as WorldEnvironment
+	if env_node and env_node.environment:
+		var env := env_node.environment.duplicate() as Environment
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.76, 0.75, 0.94)
+		env.ambient_light_energy = 0.68
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = 1.08
+		env.tonemap_agx_contrast = 1.24
+		env.ssao_enabled = true
+		env.ssao_radius = 1.35
+		env.ssao_intensity = 1.6
+		env.ssao_power = 1.5
+		env.ssao_light_affect = 0.28
+		env.glow_enabled = true
+		env.glow_intensity = 0.48
+		env.glow_bloom = 0.08
+		env.glow_hdr_threshold = 1.0
+		env.fog_enabled = true
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_light_color = Color(0.36, 0.31, 0.52)
+		env.fog_light_energy = 0.95
+		env.fog_aerial_perspective = 0.0
+		env.fog_sun_scatter = 0.0
+		env.fog_depth_begin = 28.0
+		env.fog_depth_end = 165.0
+		env.fog_depth_curve = 1.15
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.03
+		env.adjustment_contrast = 1.05
+		env.adjustment_saturation = 1.10
+		env_node.environment = env
+	var fill := get_node_or_null("../Fill") as DirectionalLight3D
+	if fill:
+		fill.rotation_degrees = Vector3(-52.0, -28.0, 0.0)
+		fill.light_color = Color(0.98, 0.94, 1.0)
+		fill.light_energy = 0.82
+		fill.shadow_enabled = false
+		fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 
 # One side holds the traversal feature. The opposite side stays open,
 # with staggered mines that can be threaded or flown over.

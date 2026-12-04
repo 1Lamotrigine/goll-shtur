@@ -25,13 +25,19 @@ var arena: Node3D
 var layout_seed := 0
 var next_bot_id := -1
 var dev_memory := {}
+var lobby_viewport: SubViewport
+var lobby_stage: Node3D
+var dragging_lobby := false
 const DISCOVERY_GROUP := "239.255.42.68"
 const DISCOVERY_PORT := 24568
 const COLORS := ["Красный", "Синий", "Оранжевый", "Зелёный", "Фиолетовый", "Жёлтый"]
 
 func _ready() -> void:
+	lobby_viewport = get_node_or_null("Background/Viewport") as SubViewport
+	lobby_stage = get_node_or_null("Background/Viewport/LobbyStage") as Node3D
+	style_buttons()
 	$Center/Menu.resized.connect(resize_card)
-	resize_card()
+	resized.connect(resize_card)
 	$Center/Menu/Network.pressed.connect(set_network_menu.bind(true))
 	$Center/Menu/Back.pressed.connect(set_network_menu.bind(false))
 	reload_map_list()
@@ -40,6 +46,8 @@ func _ready() -> void:
 		override_map_json = ""
 		if peer and multiplayer.is_server():
 			publish()
+		else:
+			refresh()
 	)
 	$Center/Menu/Training.pressed.connect(start_training)
 	if has_node("Center/Menu/Editor"):
@@ -49,6 +57,10 @@ func _ready() -> void:
 	$Center/Menu/Join.pressed.connect(join_room)
 	$Center/Menu/Leave.pressed.connect(close_room.bind("Вы вышли из комнаты"))
 	$Center/Menu/Ready.pressed.connect(toggle_ready)
+	$Center/Menu/Nick.text_changed.connect(func(txt: String):
+		if peer == null and lobby_stage:
+			lobby_stage.show_solo_preview(txt)
+	)
 	multiplayer.connected_to_server.connect(func(): register_player.rpc_id(1, $Center/Menu/Nick.text, WIRE_VERSION))
 	multiplayer.connection_failed.connect(close_room.bind("Не удалось подключиться к хосту"))
 	multiplayer.server_disconnected.connect(close_room.bind("Хост закрыл комнату"))
@@ -63,15 +75,101 @@ func _ready() -> void:
 	network_pick.item_selected.connect(on_host_ip_selected)
 	$Center/Menu.add_child(network_pick)
 	$Center/Menu.move_child(network_pick, $Center/Menu/Copy.get_index())
-	$Center/Menu.custom_minimum_size.x = 340
+	$Center/Menu.custom_minimum_size.x = 332
 	refresh()
+	resize_card.call_deferred()
+
+func make_btn_style(bg: Color, border: Color, border_w := 1) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(border_w)
+	s.set_corner_radius_all(11)
+	s.content_margin_left = 12.0
+	s.content_margin_right = 12.0
+	s.content_margin_top = 9.0
+	s.content_margin_bottom = 9.0
+	s.shadow_color = Color(0, 0, 0, 0.24)
+	s.shadow_size = 4
+	s.shadow_offset = Vector2(0, 2)
+	return s
+
+func apply_button_palette(btn: Button, normal_bg: Color, hover_bg: Color, press_bg: Color, border: Color) -> void:
+	btn.add_theme_stylebox_override("normal", make_btn_style(normal_bg, border))
+	btn.add_theme_stylebox_override("hover", make_btn_style(hover_bg, border.lightened(0.25)))
+	btn.add_theme_stylebox_override("pressed", make_btn_style(press_bg, border.lightened(0.35)))
+
+func style_buttons() -> void:
+	var emerald := Color(0.45, 0.94, 0.83, 0.72)
+	apply_button_palette($Center/Menu/Training, Color(0.11, 0.45, 0.39, 0.94), Color(0.15, 0.56, 0.48, 0.98), Color(0.08, 0.34, 0.30, 0.96), emerald)
+	apply_button_palette($Center/Menu/Host, Color(0.11, 0.45, 0.39, 0.94), Color(0.15, 0.56, 0.48, 0.98), Color(0.08, 0.34, 0.30, 0.96), emerald)
+	apply_button_palette($Center/Menu/Start, Color(0.12, 0.52, 0.38, 0.96), Color(0.16, 0.64, 0.47, 1.0), Color(0.09, 0.40, 0.29, 0.98), Color(0.50, 0.98, 0.78, 0.85))
+	apply_button_palette($Center/Menu/Network, Color(0.12, 0.36, 0.48, 0.94), Color(0.16, 0.46, 0.60, 0.98), Color(0.09, 0.28, 0.38, 0.96), Color(0.45, 0.82, 0.96, 0.65))
+	apply_button_palette($Center/Menu/Join, Color(0.12, 0.36, 0.48, 0.94), Color(0.16, 0.46, 0.60, 0.98), Color(0.09, 0.28, 0.38, 0.96), Color(0.45, 0.82, 0.96, 0.65))
+	apply_button_palette($Center/Menu/Leave, Color(0.32, 0.15, 0.19, 0.90), Color(0.44, 0.20, 0.25, 0.95), Color(0.24, 0.11, 0.14, 0.95), Color(0.90, 0.45, 0.50, 0.50))
+
+func sky_for_map(selected_map: int) -> String:
+	if selected_map == 0:
+		return "day"
+	if selected_map == 1:
+		return "stairs"
+	var idx := selected_map - COURSES.size()
+	if idx >= 0 and idx < custom_maps.size():
+		return str(custom_maps[idx].get("sky", "day"))
+	return "day"
+
+func set_lobby_3d_active(active: bool) -> void:
+	$Background.visible = active
+	$Center.visible = active
+	if lobby_viewport:
+		lobby_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+	if lobby_stage:
+		lobby_stage.process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
 
 func resize_card() -> void:
-	$Center/Card.custom_minimum_size = $Center/Menu.size + Vector2(44, 32)
+	var menu_node := $Center/Menu as VBoxContainer
+	var card := $Center/Card as PanelContainer
+	if not menu_node or not card:
+		return
+	var pad_x := 22.0
+	var pad_y := 22.0
+	var menu_w := maxf(332.0, menu_node.get_combined_minimum_size().x)
+	var menu_h := menu_node.get_combined_minimum_size().y
+	var vh := size.y if size.y > 0.0 else 648.0
+	var card_w := menu_w + pad_x * 2.0
+	var card_h := menu_h + pad_y * 2.0
+	var card_x := 28.0
+	var card_y := clampf((vh - card_h) * 0.5, 22.0, maxf(22.0, vh - card_h - 22.0))
+	card.position = Vector2(card_x, card_y)
+	card.size = Vector2(card_w, card_h)
+	card.custom_minimum_size = Vector2(card_w, card_h)
+	menu_node.position = Vector2(card_x + pad_x, card_y + pad_y)
+	menu_node.size = Vector2(menu_w, menu_h)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if arena != null or not lobby_stage or not visible:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var card_rect := ($Center/Card as Control).get_global_rect()
+			if not card_rect.has_point(event.position):
+				if event.double_click:
+					lobby_stage.reset_orbit()
+				dragging_lobby = true
+		else:
+			dragging_lobby = false
+	elif event is InputEventMouseMotion:
+		if size.x > 0.0 and size.y > 0.0:
+			var norm := Vector2((event.position.x / size.x) * 2.0 - 1.0, (event.position.y / size.y) * 2.0 - 1.0)
+			lobby_stage.set_mouse_parallax(norm)
+		if dragging_lobby:
+			lobby_stage.add_orbit_drag(event.relative.x)
 
 func set_network_menu(enabled: bool) -> void:
 	network_menu = enabled
 	status = ""
+	if lobby_stage:
+		lobby_stage.reset_orbit()
 	refresh()
 
 func reload_map_list() -> void:
@@ -366,36 +464,86 @@ func room_state(roster: Dictionary, code: String, selected_map: int) -> void:
 	refresh()
 
 func refresh() -> void:
-	$Center/Menu/Title.text = "Комната" if peer else ("Сетевая игра" if network_menu else "Gooner's Polygon Alpha")
+	var in_room := peer != null
+	$Center/Menu/Title.text = "Лобби отряда" if in_room else ("Сетевая игра" if network_menu else "Gooner's Polygon")
+	var subtitle := $Center/Menu/Subtitle as Label
+	if subtitle:
+		if in_room:
+			var ready_count := members.values().filter(func(m): return bool(m.get("ready", false))).size()
+			subtitle.text = "Игроков: %d / %d  ·  Готовы: %d / %d" % [members.size(), COLORS.size(), ready_count, members.size()]
+		elif network_menu:
+			subtitle.text = "Создайте комнату или введите код друга"
+		else:
+			subtitle.text = "Кооперативный полигон · 2–6 игроков"
+
+	var code_box := $Center/Menu/RoomCodeBox as PanelContainer
+	if code_box:
+		code_box.visible = in_room and not room_code.is_empty()
+		if code_box.visible:
+			$Center/Menu/RoomCodeBox/RoomCodeLabel.text = "Код комнаты:  " + room_code
+
 	$Center/Menu/Map.show()
-	$Center/Menu/Map.disabled = peer != null and not multiplayer.is_server()
+	$Center/Menu/Map.disabled = in_room and not multiplayer.is_server()
 	$Center/Menu/Map.select(clampi(map_type, 0, maxi(0, $Center/Menu/Map.item_count - 1)))
 	var idle := peer == null and searching.is_empty()
 	for control in [$Center/Menu/Training, $Center/Menu/Editor, $Center/Menu/Network, $Center/Menu/Quit]:
 		control.visible = idle and not network_menu
 	for control in [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Back]:
 		control.visible = idle and network_menu
-	$Center/Menu/Map.visible = not network_menu or peer != null
-	$Center/Menu/Ready.visible = peer != null and members.has(multiplayer.get_unique_id())
-	$Center/Menu/Leave.visible = peer != null or not searching.is_empty()
+	$Center/Menu/Map.visible = not network_menu or in_room
+	var my_id := multiplayer.get_unique_id()
+	var can_ready := in_room and members.has(my_id)
+	$Center/Menu/Ready.visible = can_ready
+	if can_ready:
+		var am_ready := bool(members[my_id].get("ready", false))
+		$Center/Menu/Ready.text = "✓ Готов (отменить)" if am_ready else "Готов к старту"
+		if am_ready:
+			apply_button_palette($Center/Menu/Ready, Color(0.12, 0.56, 0.36, 0.96), Color(0.16, 0.68, 0.44, 1.0), Color(0.09, 0.44, 0.28, 0.98), Color(0.45, 1.0, 0.72, 0.92))
+		else:
+			apply_button_palette($Center/Menu/Ready, Color(0.14, 0.36, 0.46, 0.94), Color(0.19, 0.47, 0.58, 0.98), Color(0.10, 0.28, 0.36, 0.96), Color(0.45, 0.85, 0.96, 0.70))
+	$Center/Menu/Leave.visible = in_room or not searching.is_empty()
 	$Center/Menu/Copy.visible = not room_code.is_empty()
 	if copy_feedback_until == 0 or Time.get_ticks_msec() >= copy_feedback_until:
 		$Center/Menu/Copy.text = "Скопировать код комнаты"
 	if network_pick:
-		network_pick.visible = peer != null and multiplayer.is_server() and host_ips.size() > 1
-	$Center/Menu/Start.visible = peer != null and multiplayer.is_server()
+		network_pick.visible = in_room and multiplayer.is_server() and host_ips.size() > 1
+	$Center/Menu/Start.visible = in_room and multiplayer.is_server()
 	$Center/Menu/Start.disabled = members.size() < 2 or not members.values().all(func(m): return m.ready)
-	var lines := PackedStringArray([status])
-	if peer and not members.is_empty():
+
+	var lines := PackedStringArray()
+	if not status.is_empty() and not (in_room and not room_code.is_empty() and status.begins_with("Код комнаты")):
+		lines.append(status)
+	elif in_room and multiplayer.is_server() and host_ip_index < host_ips.size():
+		lines.append("IP: %s:%d" % [str(host_ips[host_ip_index].ip), int($Center/Menu/Port.value)])
+	if in_room and not members.is_empty():
 		var slots := ["—", "—", "—", "—", "—", "—"]
 		for member in members.values():
-			slots[member.slot] = "%s · %s" % [member.name, "бот" if member.get("bot", false) else ("готов" if member.ready else "ожидание")]
+			var tag := "бот" if member.get("bot", false) else ("✓ готов" if member.ready else "ожидание")
+			slots[member.slot] = "%s · %s" % [member.name, tag]
 		for i in COLORS.size():
 			if slots[i] == "—":
 				continue
 			lines.append("%s · %s" % [COLORS[i], slots[i]])
-	$Center/Menu/Roster.visible = not status.is_empty() or not members.is_empty()
+	$Center/Menu/Roster.visible = not lines.is_empty()
 	$Center/Menu/Roster.text = "\n".join(lines)
+
+	var squad_bar := $Center/SquadBar as PanelContainer
+	if squad_bar:
+		squad_bar.visible = in_room and not members.is_empty()
+		if squad_bar.visible:
+			var ready_n := members.values().filter(func(m): return bool(m.get("ready", false))).size()
+			var map_pick := $Center/Menu/Map as OptionButton
+			var map_label := map_pick.get_item_text(clampi(map_type, 0, maxi(0, map_pick.item_count - 1)))
+			$Center/SquadBar/SquadText.text = "Отряд %d / %d  ·  Готовы %d/%d\n%s" % [members.size(), COLORS.size(), ready_n, members.size(), map_label]
+
+	if lobby_stage:
+		lobby_stage.set_sky_preset(sky_for_map(map_type))
+		if in_room and not members.is_empty():
+			lobby_stage.sync_members(members, true)
+		else:
+			lobby_stage.show_solo_preview($Center/Menu/Nick.text)
+
+	resize_card.call_deferred()
 
 func _process(_delta: float) -> void:
 	if copy_feedback_until > 0 and Time.get_ticks_msec() >= copy_feedback_until:
@@ -494,8 +642,7 @@ func open_arena(selected_map: int, seed_value: int, custom_json := "") -> void:
 	for key in dev_memory:
 		arena.set(key, dev_memory[key])
 	add_child(arena)
-	$Background.hide()
-	$Center.hide()
+	set_lobby_3d_active(false)
 
 func end_match() -> void:
 	if arena:
@@ -506,8 +653,10 @@ func end_match() -> void:
 		remove_child(arena)
 		arena.queue_free()
 		arena = null
-		$Background.show()
-		$Center.show()
+		set_lobby_3d_active(true)
+		if lobby_stage:
+			lobby_stage.reset_orbit()
+		refresh()
 
 # --- DevTools: bots and match control -------------------------------------
 

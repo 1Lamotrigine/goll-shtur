@@ -11,31 +11,147 @@ const FORMAT_VERSION := 1
 const SKY_PRESETS := {
 	"day": {
 		"label": "Ясный день",
-		"top": Color(0.22, 0.58, 0.94),
-		"horizon": Color(0.83, 0.93, 1.0),
-		"ambient": Color(0.91, 0.96, 1.0),
-		"energy": 0.58,
+		"top": Color(0.18, 0.50, 0.88),
+		"horizon": Color(0.76, 0.91, 0.98),
+		"ground_horizon": Color(0.68, 0.83, 0.86),
+		"ground_bottom": Color(0.28, 0.44, 0.48),
+		"sky_curve": 0.12,
+		"ground_curve": 0.04,
+		"sun_angle_max": 26.0,
+		"sun_curve": 0.09,
+		"sky_energy": 1.08,
+		"ambient": Color(0.84, 0.93, 1.0),
+		"ambient_sky": 0.82,
+		"energy": 0.72,
+		"exposure": 1.06,
+		"agx_contrast": 1.22,
+		"fog_color": Color(0.76, 0.89, 0.98),
+		"fog_energy": 1.05,
+		"fog_sun_scatter": 0.28,
+		"fog_aerial": 0.65,
+		"fog_sky_affect": 0.22,
+		"fog_begin": 52.0,
+		"fog_end": 270.0,
+		"glow_intensity": 0.42,
+		"glow_bloom": 0.06,
+		"glow_threshold": 1.05,
+		"brightness": 1.02,
+		"contrast": 1.04,
+		"saturation": 1.10,
+		"sun_rot": Vector3(-56.0, -25.0, 0.0),
+		"sun_color": Color(1.0, 0.96, 0.88),
+		"sun_energy": 1.32,
+		"fill_rot": Vector3(-24.0, 140.0, 0.0),
+		"fill_color": Color(0.68, 0.84, 1.0),
+		"fill_energy": 0.32,
 	},
 	"dawn": {
 		"label": "Золотой рассвет",
-		"top": Color(0.24, 0.42, 0.78),
-		"horizon": Color(0.98, 0.76, 0.62),
-		"ambient": Color(1.0, 0.9, 0.84),
-		"energy": 0.62,
+		"top": Color(0.20, 0.36, 0.72),
+		"horizon": Color(0.99, 0.75, 0.56),
+		"ground_horizon": Color(0.86, 0.68, 0.64),
+		"ground_bottom": Color(0.26, 0.24, 0.40),
+		"sky_curve": 0.14,
+		"ground_curve": 0.045,
+		"sun_angle_max": 32.0,
+		"sun_curve": 0.11,
+		"sky_energy": 1.12,
+		"ambient": Color(0.98, 0.86, 0.80),
+		"ambient_sky": 0.85,
+		"energy": 0.74,
+		"exposure": 1.08,
+		"agx_contrast": 1.22,
+		"fog_color": Color(0.96, 0.78, 0.66),
+		"fog_energy": 1.05,
+		"fog_sun_scatter": 0.45,
+		"fog_aerial": 0.72,
+		"fog_sky_affect": 0.25,
+		"fog_begin": 46.0,
+		"fog_end": 250.0,
+		"glow_intensity": 0.52,
+		"glow_bloom": 0.09,
+		"glow_threshold": 1.0,
+		"brightness": 1.03,
+		"contrast": 1.05,
+		"saturation": 1.12,
+		"sun_rot": Vector3(-26.0, -40.0, 0.0),
+		"sun_color": Color(1.0, 0.84, 0.66),
+		"sun_energy": 1.45,
+		"fill_rot": Vector3(-28.0, 140.0, 0.0),
+		"fill_color": Color(0.56, 0.70, 0.98),
+		"fill_energy": 0.36,
 	},
 	"sunset": {
 		"label": "Закат",
-		"top": Color(0.28, 0.2, 0.48),
-		"horizon": Color(0.96, 0.52, 0.34),
-		"ambient": Color(0.98, 0.78, 0.72),
-		"energy": 0.55,
+		"top": Color(0.18, 0.14, 0.38),
+		"horizon": Color(0.98, 0.48, 0.30),
+		"ground_horizon": Color(0.70, 0.38, 0.36),
+		"ground_bottom": Color(0.16, 0.11, 0.24),
+		"sky_curve": 0.16,
+		"ground_curve": 0.05,
+		"sun_angle_max": 36.0,
+		"sun_curve": 0.12,
+		"sky_energy": 1.10,
+		"ambient": Color(0.92, 0.68, 0.68),
+		"ambient_sky": 0.84,
+		"energy": 0.68,
+		"exposure": 1.08,
+		"agx_contrast": 1.25,
+		"fog_color": Color(0.90, 0.52, 0.42),
+		"fog_energy": 1.0,
+		"fog_sun_scatter": 0.55,
+		"fog_aerial": 0.70,
+		"fog_sky_affect": 0.28,
+		"fog_begin": 42.0,
+		"fog_end": 240.0,
+		"glow_intensity": 0.58,
+		"glow_bloom": 0.10,
+		"glow_threshold": 0.98,
+		"brightness": 1.02,
+		"contrast": 1.06,
+		"saturation": 1.14,
+		"sun_rot": Vector3(-18.0, -58.0, 0.0),
+		"sun_color": Color(1.0, 0.66, 0.42),
+		"sun_energy": 1.55,
+		"fill_rot": Vector3(-30.0, 122.0, 0.0),
+		"fill_color": Color(0.46, 0.52, 0.88),
+		"fill_energy": 0.38,
 	},
 	"twilight": {
 		"label": "Сумерки",
-		"top": Color(0.08, 0.14, 0.28),
-		"horizon": Color(0.28, 0.45, 0.62),
-		"ambient": Color(0.68, 0.82, 1.0),
-		"energy": 0.52,
+		"top": Color(0.05, 0.09, 0.22),
+		"horizon": Color(0.22, 0.40, 0.60),
+		"ground_horizon": Color(0.16, 0.28, 0.42),
+		"ground_bottom": Color(0.05, 0.08, 0.16),
+		"sky_curve": 0.18,
+		"ground_curve": 0.05,
+		"sun_angle_max": 18.0,
+		"sun_curve": 0.07,
+		"sky_energy": 0.95,
+		"ambient": Color(0.56, 0.76, 1.0),
+		"ambient_sky": 0.78,
+		"energy": 0.76,
+		"exposure": 1.10,
+		"agx_contrast": 1.20,
+		"fog_color": Color(0.24, 0.40, 0.58),
+		"fog_energy": 0.95,
+		"fog_sun_scatter": 0.22,
+		"fog_aerial": 0.65,
+		"fog_sky_affect": 0.28,
+		"fog_begin": 40.0,
+		"fog_end": 220.0,
+		"glow_intensity": 0.68,
+		"glow_bloom": 0.12,
+		"glow_threshold": 0.92,
+		"brightness": 1.04,
+		"contrast": 1.05,
+		"saturation": 1.12,
+		"sun_rot": Vector3(-42.0, 32.0, 0.0),
+		"sun_color": Color(0.76, 0.88, 1.0),
+		"sun_energy": 1.05,
+		"fill_rot": Vector3(-30.0, -148.0, 0.0),
+		"fill_color": Color(0.38, 0.58, 0.84),
+		"fill_energy": 0.42,
 	},
 }
 
@@ -86,8 +202,10 @@ func build_from_data(data: Dictionary) -> void:
 	spawn_position = vec3_from(data.get("spawn", [0.0, 2.0, 0.0]), Vector3(0, 2, 0))
 	kill_y = float(data.get("kill_y", -18.0))
 	var env_node := get_node_or_null("../Daylight") as WorldEnvironment
+	var sun_node := get_node_or_null("../Sun") as DirectionalLight3D
+	var fill_node := get_node_or_null("../Fill") as DirectionalLight3D
 	if env_node:
-		apply_sky(env_node, str(data.get("sky", "day")))
+		apply_sky(env_node, str(data.get("sky", "day")), sun_node, fill_node, false)
 	var objects: Array = data.get("objects", [])
 	for raw in objects:
 		if not raw is Dictionary:
@@ -669,21 +787,94 @@ static func build_mine_preview(pos: Vector3, radius: float) -> Node3D:
 		add_mesh(mine, spike, axis * 0.84).quaternion = Quaternion(Vector3.UP, axis)
 	return mine
 
-static func apply_sky(env_node: WorldEnvironment, sky_id: String) -> void:
+static func apply_sky(env_node: WorldEnvironment, sky_id: String, sun: DirectionalLight3D = null, fill: DirectionalLight3D = null, editor_mode := false) -> void:
 	var preset: Dictionary = SKY_PRESETS.get(sky_id, SKY_PRESETS["day"])
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = preset.top
 	sky_mat.sky_horizon_color = preset.horizon
-	sky_mat.ground_horizon_color = preset.horizon.darkened(0.25)
+	sky_mat.sky_curve = float(preset.sky_curve)
+	sky_mat.ground_horizon_color = preset.ground_horizon
+	sky_mat.ground_bottom_color = preset.ground_bottom
+	sky_mat.ground_curve = float(preset.ground_curve)
+	sky_mat.sun_angle_max = float(preset.sun_angle_max)
+	sky_mat.sun_curve = float(preset.sun_curve)
+	sky_mat.energy_multiplier = float(preset.sky_energy)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = preset.ambient
+	env.ambient_light_sky_contribution = float(preset.ambient_sky)
 	env.ambient_light_energy = float(preset.energy)
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = float(preset.exposure)
+	env.tonemap_agx_contrast = float(preset.agx_contrast)
+
+	env.ssao_enabled = true
+	env.ssao_radius = 1.15
+	env.ssao_intensity = 1.35
+	env.ssao_power = 1.45
+	env.ssao_detail = 0.45
+	env.ssao_horizon = 0.08
+	env.ssao_light_affect = 0.22
+
+	env.glow_enabled = true
+	env.glow_normalized = true
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_intensity = float(preset.glow_intensity)
+	env.glow_strength = 0.82
+	env.glow_bloom = float(preset.glow_bloom)
+	env.glow_hdr_threshold = float(preset.glow_threshold)
+	env.glow_hdr_scale = 1.8
+	env.set_glow_level(0, 0.0)
+	env.set_glow_level(1, 0.75)
+	env.set_glow_level(2, 0.55)
+	env.set_glow_level(3, 0.28)
+	env.set_glow_level(4, 0.12)
+
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = preset.fog_color
+	env.fog_light_energy = float(preset.fog_energy)
+	env.fog_sun_scatter = float(preset.fog_sun_scatter)
+	env.fog_aerial_perspective = float(preset.fog_aerial)
+	env.fog_sky_affect = float(preset.fog_sky_affect)
+	env.fog_depth_curve = 1.25
+	env.fog_depth_begin = 110.0 if editor_mode else float(preset.fog_begin)
+	env.fog_depth_end = 480.0 if editor_mode else float(preset.fog_end)
+
+	env.adjustment_enabled = true
+	env.adjustment_brightness = float(preset.brightness)
+	env.adjustment_contrast = float(preset.contrast)
+	env.adjustment_saturation = float(preset.saturation)
+
 	env_node.environment = env
+
+	if sun:
+		sun.rotation_degrees = preset.sun_rot
+		sun.light_color = preset.sun_color
+		sun.light_energy = float(preset.sun_energy)
+		sun.light_angular_distance = 0.75
+		sun.shadow_enabled = true
+		sun.shadow_bias = 0.04
+		sun.shadow_normal_bias = 1.5
+		sun.shadow_blur = 1.6
+		sun.directional_shadow_blend_splits = true
+		sun.directional_shadow_fade_start = 0.82
+		sun.directional_shadow_max_distance = 220.0 if editor_mode else 180.0
+		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	if fill:
+		fill.rotation_degrees = preset.fill_rot
+		fill.light_color = preset.fill_color
+		fill.light_energy = float(preset.fill_energy)
+		fill.shadow_enabled = false
+		fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 
 # --- Audio synthesis --------------------------------------------------------
 
@@ -849,6 +1040,7 @@ static func list_maps() -> Array[Dictionary]:
 							"name": str(data.get("name", id)),
 							"path": full,
 							"builtin": builtin,
+							"sky": str(data.get("sky", "day")),
 						}
 			fname = dir.get_next()
 		dir.list_dir_end()

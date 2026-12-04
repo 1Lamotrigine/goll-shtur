@@ -53,6 +53,8 @@ var show_polygon_ghost := false
 
 # 3D scene nodes
 var env_node: WorldEnvironment
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
 var cam: Camera3D
 var objects_root: Node3D
 var spawn_node: Node3D
@@ -135,17 +137,14 @@ func _ready() -> void:
 func build_world() -> void:
 	env_node = WorldEnvironment.new()
 	add_child(env_node)
-	CustomCourse.apply_sky(env_node, "day")
 
-	var sun := DirectionalLight3D.new()
-	sun.transform = Transform3D(Basis(Vector3(0.906, 0, 0.422), Vector3(0.366, 0.5, -0.785), Vector3(-0.211, 0.866, 0.453)).orthonormalized(), Vector3.ZERO)
-	sun.shadow_enabled = true
-	add_child(sun)
+	sun_light = DirectionalLight3D.new()
+	add_child(sun_light)
 
-	var fill := DirectionalLight3D.new()
-	fill.transform = Transform3D(Basis(Vector3(-0.766, 0, -0.643), Vector3(-0.261, 0.914, 0.312), Vector3(0.587, 0.407, -0.700)).orthonormalized(), Vector3.ZERO)
-	fill.light_energy = 0.65
-	add_child(fill)
+	fill_light = DirectionalLight3D.new()
+	add_child(fill_light)
+
+	CustomCourse.apply_sky(env_node, "day", sun_light, fill_light, true)
 
 	cam = Camera3D.new()
 	cam.current = true
@@ -548,7 +547,7 @@ func objects() -> Array:
 # --- 3D Scene rebuild & picking colliders -----------------------------------
 
 func rebuild_scene() -> void:
-	CustomCourse.apply_sky(env_node, str(map_data.get("sky", "day")))
+	CustomCourse.apply_sky(env_node, str(map_data.get("sky", "day")), sun_light, fill_light, true)
 	if name_edit.text != str(map_data.get("name", "")):
 		name_edit.text = str(map_data.get("name", ""))
 	for child in objects_root.get_children():
@@ -958,7 +957,7 @@ func build_map_inspector() -> void:
 	sky_pick.item_selected.connect(func(idx: int):
 		push_undo()
 		map_data["sky"] = keys[idx]
-		CustomCourse.apply_sky(env_node, keys[idx])
+		CustomCourse.apply_sky(env_node, keys[idx], sun_light, fill_light, true)
 	)
 	sky_row.add_child(sky_pick)
 
