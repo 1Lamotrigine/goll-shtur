@@ -2,6 +2,7 @@ extends RigidBody3D
 
 signal pull_accepted(source: int, target: int)
 
+const UNLINKED_GRAVITY_SCALE := 2.0
 const PLAYER = preload("res://player/player_visual.tscn")
 const COLORS = [Color("#ed494f"), Color("#348cf3"), Color("#ff962e"), Color("#37c67a"), Color("#aa68e8"), Color("#f5dd50")]
 const ACTIONS = [&"pull_0", &"pull_1", &"pull_2", &"pull_3"]

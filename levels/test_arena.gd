@@ -112,6 +112,7 @@ func break_chain(origin: Vector3, blasted := false) -> void:
 		return
 	for i in body.slots.size():
 		var piece := RigidBody3D.new()
+		piece.gravity_scale = body.UNLINKED_GRAVITY_SCALE
 		add_child(piece)
 		piece.position = body.to_global(body.slots[i])
 		var hit := CollisionShape3D.new()

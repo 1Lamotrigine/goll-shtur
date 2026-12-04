@@ -142,7 +142,7 @@ func _physics_process(delta: float) -> void:
 				var move: Vector2 = directions[i].rotated(-view_angles[i]) * pace
 				walker.velocity.x = move.x + recoil[i].x
 				walker.velocity.z = move.y + recoil[i].z
-				walker.velocity.y -= walker.get_gravity().length() * delta
+				walker.velocity.y -= walker.get_gravity().length() * body.UNLINKED_GRAVITY_SCALE * delta
 				if wind_course:
 					var wind: Vector3 = wind_course.wind_at(walker.position)
 					walker.velocity += Vector3(wind.x, wind.y * delta, wind.z)
