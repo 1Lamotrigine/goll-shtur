@@ -29,6 +29,10 @@ var sent_angle := 0.0
 @onready var view := $View
 var wind_course: Node3D
 @onready var body := $Polygon
+var kill_y := -10.0
+var banner_text := ""
+var banner_until := 0
+var start_ms := 0
 
 # --- DevTools state (authoritative on the host, mirrored to guests) ---
 var bot_slots := PackedInt32Array()
@@ -43,6 +47,7 @@ var debug_links := false
 var link_mesh: MeshInstance3D
 
 func _ready() -> void:
+	start_ms = Time.get_ticks_msec()
 	for id in members:
 		if members[id].get("bot", false):
 			bot_slots.append(members[id].slot)
@@ -53,6 +58,18 @@ func _ready() -> void:
 		publish_dev.call_deferred()
 	if $SkyCourse.has_method("wind_at"):
 		wind_course = $SkyCourse
+	if "spawn_position" in $SkyCourse:
+		body.spawn = Transform3D(Basis.IDENTITY, $SkyCourse.spawn_position)
+		body.global_transform = body.spawn
+	if "kill_y" in $SkyCourse:
+		kill_y = float($SkyCourse.kill_y)
+		body.kill_y = kill_y
+	if $SkyCourse.has_signal("checkpoint_reached"):
+		$SkyCourse.checkpoint_reached.connect(on_checkpoint)
+	if $SkyCourse.has_signal("finish_reached"):
+		$SkyCourse.finish_reached.connect(on_finish)
+	if $SkyCourse.has_signal("boost_triggered"):
+		$SkyCourse.boost_triggered.connect(on_boost)
 	view.add_excluded_object(body.get_rid())
 	view_angles.resize(members.size())
 	$SkyCourse.explosion.connect(on_explosion)
@@ -137,7 +154,7 @@ func _physics_process(delta: float) -> void:
 				recoil[i] = recoil[i].move_toward(Vector3.ZERO, delta * 11)
 				walker.get_node("Player").speed = walker.get_real_velocity()
 				walker.get_node("Player").grounded = walker.is_on_floor()
-				if walker.position.y < -10:
+				if walker.position.y < kill_y:
 					walker.position = body.spawn.origin + body.slots[i]
 					walker.velocity = Vector3.ZERO
 					recoil[i] = Vector3.ZERO
@@ -159,7 +176,7 @@ func _physics_process(delta: float) -> void:
 						warn_until[a] = tick + 60
 						warn_until[b] = tick + 60
 			votes.fill(false)
-		if joined and body.position.y < -10:
+		if joined and body.position.y < kill_y:
 			body.global_transform = body.spawn
 			body.linear_velocity = Vector3.ZERO
 			body.angular_velocity = Vector3.ZERO
@@ -192,6 +209,11 @@ func _physics_process(delta: float) -> void:
 
 	if not joined and not group_is_close():
 		$Overlay/Hud.text += "\nСоберитесь ближе: между любыми двумя игроками — до %.1f м" % link_distance
+	if not banner_text.is_empty() and Time.get_ticks_msec() < banner_until:
+		$Overlay/Hud.text += "\n" + banner_text
+	var dt := get_tree().root.get_node_or_null("DevTools")
+	if dt and dt.in_editor_playtest:
+		$Overlay/Hud.text += "\nF9 — вернуться в редактор уровней"
 
 func _process(delta: float) -> void:
 	draw_links()
@@ -215,7 +237,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.physical_keycode == KEY_ESCAPE:
-		get_parent().close_room("Вы вышли из комнаты")
+		var dt := get_tree().root.get_node_or_null("DevTools")
+		if dt and dt.in_editor_playtest:
+			dt.return_to_editor()
+		else:
+			get_parent().close_room("Вы вышли из комнаты")
 	elif event.physical_keycode == KEY_X and joined:
 		if multiplayer.is_server():
 			break_chain(body.position)
@@ -303,6 +329,49 @@ func on_explosion(origin: Vector3) -> void:
 		var impulse: Vector3 = $SkyCourse.blast_velocity(walkers[i].position, origin)
 		walkers[i].velocity.y += impulse.y
 		recoil[i] += Vector3(impulse.x, 0, impulse.z)
+
+func on_checkpoint(pos: Vector3, title: String) -> void:
+	if not multiplayer.is_server():
+		return
+	body.spawn = Transform3D(Basis.IDENTITY, pos + Vector3.UP * 1.5)
+	if multiplayer.get_peers().is_empty():
+		announce("Чекпоинт: %s" % title, 3200)
+	else:
+		announce.rpc("Чекпоинт: %s" % title, 3200)
+
+func on_finish(title: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var elapsed := (Time.get_ticks_msec() - start_ms) / 1000.0
+	var msg := "★ %s · Время: %.1f с ★" % [title, elapsed]
+	if multiplayer.get_peers().is_empty():
+		announce(msg, 8000)
+	else:
+		announce.rpc(msg, 8000)
+
+func on_boost(target: Node3D, impulse: Vector3, kind: String) -> void:
+	if not multiplayer.is_server():
+		return
+	if target == body and joined:
+		if kind == "bounce":
+			body.linear_velocity = Vector3(body.linear_velocity.x * 0.45, 0.0, body.linear_velocity.z * 0.45) + impulse
+		else:
+			body.linear_velocity += impulse
+		body.sleeping = false
+	elif target is CharacterBody3D and not joined:
+		var idx := walkers.find(target)
+		if idx >= 0:
+			if kind == "bounce":
+				walkers[idx].velocity.y = maxf(walkers[idx].velocity.y, impulse.y)
+				recoil[idx] += Vector3(impulse.x, 0.0, impulse.z)
+			else:
+				walkers[idx].velocity.y += impulse.y * 0.7
+				recoil[idx] += Vector3(impulse.x, 0.0, impulse.z) * 0.7
+
+@rpc("authority", "call_local", "reliable")
+func announce(text: String, duration_ms := 3500) -> void:
+	banner_text = text
+	banner_until = Time.get_ticks_msec() + duration_ms
 
 func break_chain(origin: Vector3, blasted := false) -> void:
 	if not joined:

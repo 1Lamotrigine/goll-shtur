@@ -26,8 +26,12 @@ var auto_slider: HSlider
 var distance_slider: HSlider
 var lines_check: CheckBox
 var mini_check: CheckBox
+var editor_btn: Button
+var return_btn: Button
 var dragging := {}
 var next_refresh := 0
+var in_editor_playtest := false
+var editor_state := {}
 
 func _ready() -> void:
 	layer = 100
@@ -176,6 +180,10 @@ func build() -> void:
 	var debug_box := section(root, "Отладка")
 	lines_check = make_check(debug_box, "Линии дистанции между игроками", func(_on): pass)
 	mini_check = make_check(debug_box, "Мини-оверлей FPS / пинг (F2)", func(on): mini.visible = on)
+	var ed_row := make_row(debug_box)
+	editor_btn = make_button(ed_row, "Редактор уровней", func(): open_editor(), "Открыть встроенный 3D-редактор уровней")
+	return_btn = make_button(ed_row, "← В редактор (F9)", func(): return_to_editor(), "Вернуться в редактор с сохранённой сценой")
+	return_btn.hide()
 
 	var keys := Label.new()
 	keys.text = HOTKEYS
@@ -300,17 +308,33 @@ func _input(event: InputEvent) -> void:
 		KEY_F2:
 			mini_check.button_pressed = not mini_check.button_pressed
 		KEY_F3:
-			send_menu("bots", 1)
+			handled = online()
+			if handled:
+				send_menu("bots", 1)
 		KEY_F4:
-			send_menu("bots", -1)
+			handled = online()
+			if handled:
+				send_menu("bots", -1)
 		KEY_F5:
-			send("bots_to_me")
+			handled = arena() != null
+			if handled:
+				send("bots_to_me")
 		KEY_F6:
-			send("force_link")
+			handled = arena() != null
+			if handled:
+				send("force_link")
 		KEY_F7:
-			send("break")
+			handled = arena() != null
+			if handled:
+				send("break")
 		KEY_F8:
-			send("respawn")
+			handled = arena() != null
+			if handled:
+				send("respawn")
+		KEY_F9:
+			handled = in_editor_playtest
+			if handled:
+				return_to_editor()
 		_:
 			handled = false
 	if handled:
@@ -381,6 +405,9 @@ func refresh() -> void:
 	if not panel.visible:
 		return
 	var in_room := online()
+	var in_editor := get_tree().current_scene != null and get_tree().current_scene.name == "LevelEditor"
+	editor_btn.visible = not in_editor and not in_editor_playtest
+	return_btn.visible = in_editor_playtest
 	quick_box.visible = m != null and not in_room and m.searching.is_empty()
 	bots_box.visible = in_room
 	behaviour_box.visible = a != null
@@ -423,3 +450,48 @@ func index_of(items: Array, key: String) -> int:
 		if items[i][0] == key:
 			return i
 	return 0
+
+# --- Level Editor bridge ----------------------------------------------------
+
+func open_editor(restore_state := {}) -> void:
+	hide_panel()
+	in_editor_playtest = false
+	var m := menu()
+	if m and m.peer:
+		m.close_room("")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var editor: Node3D = load("res://ui/level_editor.gd").new()
+	if not restore_state.is_empty():
+		editor.initial_state = restore_state.duplicate(true)
+	get_tree().change_scene_to_node(editor)
+
+func playtest_from_editor(data: Dictionary, path: String, with_bots: bool, bots: int, state := {}) -> void:
+	hide_panel()
+	editor_state = state.duplicate(true)
+	editor_state["data"] = data.duplicate(true)
+	editor_state["path"] = path
+	in_editor_playtest = true
+	var custom_course := load("res://levels/custom_course.gd")
+	var json_text: String = custom_course.serialize_map_data(data)
+	if with_bots:
+		var m: Control = (load("res://ui/main_menu.tscn") as PackedScene).instantiate()
+		m.ready.connect(func():
+			m.get_node("Center/Menu/Port").value = 24579
+			m.dev_quick_host(maxi(1, bots), json_text)
+		, CONNECT_ONE_SHOT)
+		get_tree().change_scene_to_node(m)
+	else:
+		var scene: Node3D = (load("res://levels/test_arena.tscn") as PackedScene).instantiate()
+		for child_name in ["Meadow", "OuterMeadow", "Floor"]:
+			var n := scene.get_node_or_null(child_name)
+			if n:
+				n.free()
+		var course := scene.get_node("SkyCourse")
+		course.set_script(custom_course)
+		course.set("map_json", json_text)
+		get_tree().change_scene_to_node(scene)
+
+func return_to_editor() -> void:
+	if not in_editor_playtest:
+		return
+	open_editor(editor_state)

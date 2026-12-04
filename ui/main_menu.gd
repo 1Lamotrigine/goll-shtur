@@ -2,8 +2,11 @@ extends Control
 
 var peer: ENetMultiplayerPeer
 var members := {}
-const WIRE_VERSION := 13
-const COURSES := [null, preload("res://levels/big_stair.gd"), preload("res://levels/amber_mine.gd"), preload("res://levels/music_box.gd")]
+const WIRE_VERSION := 14
+const CustomCourse := preload("res://levels/custom_course.gd")
+const COURSES := [null, preload("res://levels/big_stair.gd")]
+var custom_maps: Array[Dictionary] = []
+var override_map_json := ""
 var map_type := 0
 var status := ""
 var room_code := ""
@@ -20,16 +23,16 @@ const DISCOVERY_PORT := 24568
 const COLORS := ["Красный", "Синий", "Оранжевый", "Зелёный", "Фиолетовый", "Жёлтый"]
 
 func _ready() -> void:
-	$Center/Menu/Map.add_item("Карта · Луг")
-	$Center/Menu/Map.add_item("Карта · Big Stair")
-	$Center/Menu/Map.add_item("Карта · Янтарная шахта")
-	$Center/Menu/Map.add_item("Карта · Шкатулка приливов")
+	reload_map_list()
 	$Center/Menu/Map.item_selected.connect(func(index: int):
 		map_type = index
+		override_map_json = ""
 		if peer and multiplayer.is_server():
 			publish()
 	)
 	$Center/Menu/Training.pressed.connect(start_training)
+	if has_node("Center/Menu/Editor"):
+		$Center/Menu/Editor.pressed.connect(open_editor)
 	$Center/Menu/Quit.pressed.connect(func(): get_tree().quit())
 	$Center/Menu/Host.pressed.connect(host_room)
 	$Center/Menu/Join.pressed.connect(join_room)
@@ -45,6 +48,25 @@ func _ready() -> void:
 	$Center/Menu/Port.prefix = "UDP "
 	$Center/Menu.custom_minimum_size.x = 340
 	refresh()
+
+func reload_map_list() -> void:
+	custom_maps = CustomCourse.list_maps()
+	var pick := $Center/Menu/Map as OptionButton
+	pick.clear()
+	pick.add_item("Карта · Луг")
+	pick.add_item("Карта · Big Stair")
+	for entry in custom_maps:
+		pick.add_item("Карта · " + str(entry.name))
+	map_type = clampi(map_type, 0, pick.item_count - 1)
+	pick.select(map_type)
+
+func open_editor() -> void:
+	var dt := get_tree().root.get_node_or_null("DevTools")
+	if dt and dt.has_method("open_editor"):
+		dt.open_editor()
+	else:
+		var editor: Node3D = load("res://ui/level_editor.gd").new()
+		get_tree().change_scene_to_node(editor)
 
 func host_room() -> void:
 	var candidate := ENetMultiplayerPeer.new()
@@ -187,8 +209,11 @@ func room_state(roster: Dictionary, code: String, selected_map: int) -> void:
 func refresh() -> void:
 	$Center/Menu/Map.show()
 	$Center/Menu/Map.disabled = peer != null and not multiplayer.is_server()
-	$Center/Menu/Map.select(map_type)
-	for control in [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Training]:
+	$Center/Menu/Map.select(clampi(map_type, 0, maxi(0, $Center/Menu/Map.item_count - 1)))
+	var lobby_controls := [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Training]
+	if has_node("Center/Menu/Editor"):
+		lobby_controls.append($Center/Menu/Editor)
+	for control in lobby_controls:
 		control.visible = peer == null and searching.is_empty()
 	$Center/Menu/Ready.visible = peer != null and members.has(multiplayer.get_unique_id())
 	$Center/Menu/Leave.visible = peer != null or not searching.is_empty()
@@ -230,34 +255,55 @@ func _process(_delta: float) -> void:
 				connect_address(ip, port)
 				return
 
-func configure_course(scene: Node3D, selected_map: int, layout_seed: int) -> void:
-	if selected_map == 0:
+func map_json_for(selected_map: int) -> String:
+	if not override_map_json.is_empty():
+		return override_map_json
+	var idx := selected_map - COURSES.size()
+	if idx >= 0 and idx < custom_maps.size():
+		var data := CustomCourse.load_map_data(str(custom_maps[idx].path))
+		if not data.is_empty():
+			return CustomCourse.serialize_map_data(data)
+	return ""
+
+func configure_course(scene: Node3D, selected_map: int, seed_value: int, custom_json := "") -> void:
+	if selected_map == 0 and custom_json.is_empty():
 		return
 	for child_name in ["Meadow", "OuterMeadow", "Floor"]:
 		scene.get_node(child_name).free()
 	var course := scene.get_node("SkyCourse")
-	course.set_script(COURSES[selected_map])
-	course.set("layout_seed", layout_seed)
+	if not custom_json.is_empty():
+		course.set_script(CustomCourse)
+		course.set("map_json", custom_json)
+		course.set("layout_seed", seed_value)
+	elif selected_map < COURSES.size():
+		course.set_script(COURSES[selected_map])
+		course.set("layout_seed", seed_value)
+	else:
+		var idx := selected_map - COURSES.size()
+		course.set_script(CustomCourse)
+		if idx >= 0 and idx < custom_maps.size():
+			course.set("map_path", str(custom_maps[idx].path))
+		course.set("layout_seed", seed_value)
 
 func start_training() -> void:
 	var scene := preload("res://levels/test_arena.tscn").instantiate()
-	configure_course(scene, map_type, randi())
+	configure_course(scene, map_type, randi(), override_map_json)
 	get_tree().change_scene_to_node(scene)
 
 func start_match() -> void:
 	if multiplayer.is_server() and members.size() >= 2 and members.values().all(func(m): return m.ready):
 		peer.refuse_new_connections = true
-		open_arena.rpc(map_type, randi())
+		open_arena.rpc(map_type, randi(), map_json_for(map_type))
 
 @rpc("authority", "call_local", "reliable")
-func open_arena(selected_map: int, seed_value: int) -> void:
+func open_arena(selected_map: int, seed_value: int, custom_json := "") -> void:
 	if arena:
 		return
 	map_type = selected_map
 	layout_seed = seed_value
 	arena = preload("res://levels/test_arena.tscn").instantiate()
 	arena.set_script(preload("res://levels/network_arena.gd"))
-	configure_course(arena, selected_map, seed_value)
+	configure_course(arena, selected_map, seed_value, custom_json)
 	arena.name = "OnlineArena"
 	arena.members = members.duplicate(true)
 	var ids := members.keys()
@@ -278,7 +324,7 @@ func end_match() -> void:
 	if arena:
 		dev_memory = arena.dev_state()
 		dev_memory.erase("leader_slot")
-		if peer and multiplayer.is_server():
+		if peer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and multiplayer.is_server():
 			peer.refuse_new_connections = false
 		remove_child(arena)
 		arena.queue_free()
@@ -336,7 +382,8 @@ func run_dev(command: String, value: Variant) -> void:
 		"restart":
 			relaunch(layout_seed if not value else randi())
 		"map":
-			map_type = clampi(int(value), 0, COURSES.size() - 1)
+			map_type = clampi(int(value), 0, COURSES.size() + custom_maps.size() - 1)
+			override_map_json = ""
 			relaunch(randi())
 
 ## Publishes the roster and, when a match was running, rebuilds the arena for everyone.
@@ -347,16 +394,17 @@ func relaunch(seed_value: int) -> void:
 	publish()
 	if in_match and members.size() >= 2:
 		peer.refuse_new_connections = true
-		open_arena.rpc(map_type, seed_value)
+		open_arena.rpc(map_type, seed_value, map_json_for(map_type))
 
 @rpc("authority", "call_local", "reliable")
 func close_arena() -> void:
 	end_match()
 
 ## Hosts a room, fills it with bots and enters the arena in one click.
-func dev_quick_host(bots: int) -> void:
+func dev_quick_host(bots: int, custom_json := "") -> void:
 	if peer:
 		return
+	override_map_json = custom_json
 	host_room()
 	if not peer:
 		return

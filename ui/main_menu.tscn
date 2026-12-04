@@ -32,6 +32,9 @@ horizontal_alignment = 1
 [node name="Training" type="Button" parent="Center/Menu"]
 text = "Тренировка"
 
+[node name="Editor" type="Button" parent="Center/Menu"]
+text = "Редактор уровней"
+
 [node name="Quit" type="Button" parent="Center/Menu"]
 text = "Выход"
 
