@@ -9,6 +9,7 @@ var custom_maps: Array[Dictionary] = []
 var override_map_json := ""
 var map_type := 0
 var status := ""
+var network_menu := false
 var room_code := ""
 var discovery := PacketPeerUDP.new()
 var searching := ""
@@ -23,6 +24,8 @@ const DISCOVERY_PORT := 24568
 const COLORS := ["Красный", "Синий", "Оранжевый", "Зелёный", "Фиолетовый", "Жёлтый"]
 
 func _ready() -> void:
+	$Center/Menu/Network.pressed.connect(set_network_menu.bind(true))
+	$Center/Menu/Back.pressed.connect(set_network_menu.bind(false))
 	reload_map_list()
 	$Center/Menu/Map.item_selected.connect(func(index: int):
 		map_type = index
@@ -47,6 +50,11 @@ func _ready() -> void:
 	$Center/Menu/Address.placeholder_text = "Код комнаты или IP:порт"
 	$Center/Menu/Port.prefix = "UDP "
 	$Center/Menu.custom_minimum_size.x = 340
+	refresh()
+
+func set_network_menu(enabled: bool) -> void:
+	network_menu = enabled
+	status = ""
 	refresh()
 
 func reload_map_list() -> void:
@@ -210,11 +218,12 @@ func refresh() -> void:
 	$Center/Menu/Map.show()
 	$Center/Menu/Map.disabled = peer != null and not multiplayer.is_server()
 	$Center/Menu/Map.select(clampi(map_type, 0, maxi(0, $Center/Menu/Map.item_count - 1)))
-	var lobby_controls := [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Training]
-	if has_node("Center/Menu/Editor"):
-		lobby_controls.append($Center/Menu/Editor)
-	for control in lobby_controls:
-		control.visible = peer == null and searching.is_empty()
+	var idle := peer == null and searching.is_empty()
+	for control in [$Center/Menu/Training, $Center/Menu/Editor, $Center/Menu/Network, $Center/Menu/Quit]:
+		control.visible = idle and not network_menu
+	for control in [$Center/Menu/Host, $Center/Menu/Join, $Center/Menu/Nick, $Center/Menu/Address, $Center/Menu/Port, $Center/Menu/Back]:
+		control.visible = idle and network_menu
+	$Center/Menu/Map.visible = not network_menu or peer != null
 	$Center/Menu/Ready.visible = peer != null and members.has(multiplayer.get_unique_id())
 	$Center/Menu/Leave.visible = peer != null or not searching.is_empty()
 	$Center/Menu/Copy.visible = not room_code.is_empty()
@@ -226,7 +235,10 @@ func refresh() -> void:
 		for member in members.values():
 			slots[member.slot] = "%s · %s" % [member.name, "бот" if member.get("bot", false) else ("готов" if member.ready else "ожидание")]
 		for i in COLORS.size():
+			if slots[i] == "—":
+				continue
 			lines.append("%s · %s" % [COLORS[i], slots[i]])
+	$Center/Menu/Roster.visible = not status.is_empty() or not members.is_empty()
 	$Center/Menu/Roster.text = "\n".join(lines)
 
 func _process(_delta: float) -> void:

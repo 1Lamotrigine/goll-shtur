@@ -29,14 +29,17 @@ theme_override_colors/font_color = Color(0.43, 0.91, 0.81, 1)
 text = "Gooner's Polygon Alpha"
 horizontal_alignment = 1
 
+[node name="Map" type="OptionButton" parent="Center/Menu"]
+visible = false
+
 [node name="Training" type="Button" parent="Center/Menu"]
 text = "Тренировка"
 
+[node name="Network" type="Button" parent="Center/Menu"]
+text = "Сетевая игра"
+
 [node name="Editor" type="Button" parent="Center/Menu"]
 text = "Редактор уровней"
-
-[node name="Quit" type="Button" parent="Center/Menu"]
-text = "Выход"
 
 [node name="Nick" type="LineEdit" parent="Center/Menu"]
 placeholder_text = "Имя игрока"
@@ -58,9 +61,6 @@ text = "Присоединиться"
 
 [node name="Roster" type="Label" parent="Center/Menu"]
 
-[node name="Map" type="OptionButton" parent="Center/Menu"]
-visible = false
-
 [node name="Ready" type="Button" parent="Center/Menu"]
 text = "Готов / отменить готовность"
 
@@ -72,3 +72,11 @@ text = "Войти на арену"
 
 [node name="Copy" type="Button" parent="Center/Menu"]
 text = "Скопировать код комнаты"
+
+[node name="Back" type="Button" parent="Center/Menu"]
+flat = true
+text = "Назад"
+
+[node name="Quit" type="Button" parent="Center/Menu"]
+text = "Выход"
+flat = true

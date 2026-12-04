@@ -87,9 +87,11 @@ func _process(_delta: float) -> void:
 	if not fragments.is_empty():
 		hud.text = "Цепочка разорвана   •   R — начать заново" + editor_hint
 		return
-	var tilt := rad_to_deg(Vector3.UP.angle_to(body.global_basis.y))
-	hud.text = "Мышь — обзор   •   A/D — поворот    •    X — разорвать    •    R — сброс    •    Esc — %s\n1  Space/Q → 2      2  W → 3      3  O → 4      4  P → 1\nРывки %s    Высота %.1f м    Скорость %.1f м/с    Крен %.0f°" % [
-		"редактор" if (dt and dt.in_editor_playtest) else "меню", str(body.counts), body.position.y, body.linear_velocity.length(), tilt]
+	hud.text = "Тренировка   ·   Удерживайте H для подсказок"
+	if Input.is_physical_key_pressed(KEY_H):
+		var tilt := rad_to_deg(Vector3.UP.angle_to(body.global_basis.y))
+		hud.text = "Мышь — обзор   •   A/D — поворот    •    X — разорвать    •    R — сброс    •    Esc — %s\n1  Space/Q → 2      2  W → 3      3  O → 4      4  P → 1\nРывки %s    Высота %.1f м    Скорость %.1f м/с    Крен %.0f°" % [
+			"редактор" if (dt and dt.in_editor_playtest) else "меню", str(body.counts), body.position.y, body.linear_velocity.length(), tilt]
 	if not banner_text.is_empty() and Time.get_ticks_msec() < banner_until:
 		hud.text += "\n" + banner_text
 	hud.text += editor_hint

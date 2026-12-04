@@ -204,8 +204,10 @@ func _physics_process(delta: float) -> void:
 		conflicts[i].text = ("←" if directions[i].x < 0 else "→") if joined and left and right and directions[i].x != 0 else ""
 		prompts[i].modulate = Color.ORANGE_RED if tick < warn_until[i] else Color.WHITE
 		prompts[i].text = "Слишком далеко" if tick < warn_until[i] else ("✓" if votes[i] else ("E — взяться за руки" if i == local_slot and group_is_close() else ""))
-	$Overlay/Hud.text = "Игрок %d   •   Мышь — обзор   •   Esc — выйти\n" % (local_slot+1)
-	$Overlay/Hud.text += "A/D — поворот   Space — поднять соседа   X — разорвать" if joined else "WASD — ходьба   Shift — бег   Space — прыжок   E — соединиться (%d/%d)" % [votes.count(true), members.size()]
+	$Overlay/Hud.text = "Игрок %d   ·   Удерживайте H для подсказок" % (local_slot + 1)
+	if Input.is_physical_key_pressed(KEY_H):
+		$Overlay/Hud.text = "Игрок %d   •   Мышь — обзор   •   Esc — выйти\n" % (local_slot+1)
+		$Overlay/Hud.text += "A/D — поворот   Space — поднять соседа   X — разорвать" if joined else "WASD — ходьба   Shift — бег   Space — прыжок   E — соединиться (%d/%d)" % [votes.count(true), members.size()]
 
 	if not joined and not group_is_close():
 		$Overlay/Hud.text += "\nСоберитесь ближе: между любыми двумя игроками — до %.1f м" % link_distance
