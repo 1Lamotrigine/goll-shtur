@@ -12,6 +12,9 @@ var searching := ""
 var search_until := 0
 var next_query := 0
 var arena: Node3D
+var layout_seed := 0
+var next_bot_id := -1
+var dev_memory := {}
 const DISCOVERY_GROUP := "239.255.42.68"
 const DISCOVERY_PORT := 24568
 const COLORS := ["Красный", "Синий", "Оранжевый", "Зелёный", "Фиолетовый", "Жёлтый"]
@@ -106,6 +109,8 @@ func close_room(message: String) -> void:
 		peer.close()
 		peer = null
 	members.clear()
+	next_bot_id = -1
+	dev_memory.clear()
 	map_type = 0
 	status = message
 	refresh()
@@ -122,7 +127,10 @@ func register_player(nickname: String, version := 0) -> void:
 		add_player(id, nickname)
 
 func add_player(id: int, nickname: String) -> void:
-	if members.has(id) or members.size() >= COLORS.size() or arena:
+	if members.has(id) or arena:
+		return
+	# A real player takes the seat of a bot when the room is full.
+	if members.size() >= COLORS.size() and not remove_bot():
 		return
 	var used := []
 	for member in members.values():
@@ -143,7 +151,7 @@ func reset_readiness() -> void:
 	if not peer:
 		return
 	for member in members.values():
-		member.ready = false
+		member.ready = member.get("bot", false)
 	publish()
 
 func toggle_ready() -> void:
@@ -191,7 +199,7 @@ func refresh() -> void:
 	if peer and not members.is_empty():
 		var slots := ["—", "—", "—", "—", "—", "—"]
 		for member in members.values():
-			slots[member.slot] = "%s · %s" % [member.name, "готов" if member.ready else "ожидание"]
+			slots[member.slot] = "%s · %s" % [member.name, "бот" if member.get("bot", false) else ("готов" if member.ready else "ожидание")]
 		for i in COLORS.size():
 			lines.append("%s · %s" % [COLORS[i], slots[i]])
 	$Center/Menu/Roster.text = "\n".join(lines)
@@ -242,12 +250,14 @@ func start_match() -> void:
 		open_arena.rpc(map_type, randi())
 
 @rpc("authority", "call_local", "reliable")
-func open_arena(selected_map: int, layout_seed: int) -> void:
+func open_arena(selected_map: int, seed_value: int) -> void:
 	if arena:
 		return
+	map_type = selected_map
+	layout_seed = seed_value
 	arena = preload("res://levels/test_arena.tscn").instantiate()
 	arena.set_script(preload("res://levels/network_arena.gd"))
-	configure_course(arena, selected_map, layout_seed)
+	configure_course(arena, selected_map, seed_value)
 	arena.name = "OnlineArena"
 	arena.members = members.duplicate(true)
 	var ids := members.keys()
@@ -258,12 +268,16 @@ func open_arena(selected_map: int, layout_seed: int) -> void:
 		arena.members[ids[i]].slot = i
 	arena.get_node("Polygon").color_slots = colors
 	arena.get_node("Polygon").local_slot = arena.members[multiplayer.get_unique_id()].slot
+	for key in dev_memory:
+		arena.set(key, dev_memory[key])
 	add_child(arena)
 	$Background.hide()
 	$Center.hide()
 
 func end_match() -> void:
 	if arena:
+		dev_memory = arena.dev_state()
+		dev_memory.erase("leader_slot")
 		if peer and multiplayer.is_server():
 			peer.refuse_new_connections = false
 		remove_child(arena)
@@ -271,3 +285,87 @@ func end_match() -> void:
 		arena = null
 		$Background.show()
 		$Center.show()
+
+# --- DevTools: bots and match control -------------------------------------
+
+func bot_count() -> int:
+	return members.values().filter(func(m): return m.get("bot", false)).size()
+
+func add_bot() -> bool:
+	if not peer or not multiplayer.is_server() or members.size() >= COLORS.size():
+		return false
+	var used := members.values().map(func(m): return m.slot)
+	for slot in COLORS.size():
+		if slot not in used:
+			members[next_bot_id] = {"slot": slot, "name": "Бот %d" % (slot + 1), "ready": true, "bot": true}
+			next_bot_id -= 1
+			return true
+	return false
+
+func remove_bot() -> bool:
+	var ids := members.keys().filter(func(id): return members[id].get("bot", false))
+	if ids.is_empty():
+		return false
+	ids.sort()
+	members.erase(ids[0])
+	return true
+
+## Entry point for the DevTools panel. Guests forward the command to the host.
+func dev(command: String, value: Variant = null) -> void:
+	if not peer:
+		return
+	if multiplayer.is_server():
+		run_dev(command, value)
+	else:
+		request_dev.rpc_id(1, command, value)
+
+@rpc("any_peer", "reliable")
+func request_dev(command: String, value: Variant) -> void:
+	if multiplayer.is_server() and members.has(multiplayer.get_remote_sender_id()):
+		run_dev(command, value)
+
+func run_dev(command: String, value: Variant) -> void:
+	match command:
+		"bots":
+			var delta := clampi(int(value), -COLORS.size(), COLORS.size())
+			var changed := false
+			for i in absi(delta):
+				changed = (add_bot() if delta > 0 else remove_bot()) or changed
+			if changed:
+				relaunch(layout_seed)
+		"restart":
+			relaunch(layout_seed if not value else randi())
+		"map":
+			map_type = clampi(int(value), 0, COURSES.size() - 1)
+			relaunch(randi())
+
+## Publishes the roster and, when a match was running, rebuilds the arena for everyone.
+func relaunch(seed_value: int) -> void:
+	var in_match := arena != null
+	if in_match:
+		close_arena.rpc()
+	publish()
+	if in_match and members.size() >= 2:
+		peer.refuse_new_connections = true
+		open_arena.rpc(map_type, seed_value)
+
+@rpc("authority", "call_local", "reliable")
+func close_arena() -> void:
+	end_match()
+
+## Hosts a room, fills it with bots and enters the arena in one click.
+func dev_quick_host(bots: int) -> void:
+	if peer:
+		return
+	host_room()
+	if not peer:
+		return
+	for i in bots:
+		add_bot()
+	members[1].ready = true
+	publish()
+	start_match()
+
+func dev_join_local() -> void:
+	if not peer:
+		connect_address("127.0.0.1", int($Center/Menu/Port.value))

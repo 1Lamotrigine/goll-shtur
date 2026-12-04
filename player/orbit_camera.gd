@@ -7,6 +7,7 @@ var previous_mouse_mode := Input.MOUSE_MODE_VISIBLE
 @onready var course := $"../SkyCourse"
 
 func _ready() -> void:
+	add_to_group(&"orbit_camera")
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.24
 	shape = sphere

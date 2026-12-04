@@ -30,7 +30,27 @@ var sent_angle := 0.0
 var wind_course: Node3D
 @onready var body := $Polygon
 
+# --- DevTools state (authoritative on the host, mirrored to guests) ---
+var bot_slots := PackedInt32Array()
+var bot_mode := "follow"
+var bot_pull := "relay"
+var bot_link := true
+var relay_delay := 0.25
+var auto_interval := 1.2
+var leader_slot := 0
+var pending_pulls := []
+var debug_links := false
+var link_mesh: MeshInstance3D
+
 func _ready() -> void:
+	for id in members:
+		if members[id].get("bot", false):
+			bot_slots.append(members[id].slot)
+	if members.has(1):
+		leader_slot = members[1].slot
+	if multiplayer.is_server():
+		body.pull_accepted.connect(on_pull_accepted)
+		publish_dev.call_deferred()
 	if $SkyCourse.has_method("wind_at"):
 		wind_course = $SkyCourse
 	view.add_excluded_object(body.get_rid())
@@ -70,6 +90,14 @@ func _ready() -> void:
 		walker.add_child(prompt)
 		prompt.position.y = 1.65
 		prompts.append(prompt)
+		if i in bot_slots:
+			var tag := Label3D.new()
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.text = "бот"
+			tag.font_size = 24
+			tag.modulate = Color(1, 1, 1, 0.7)
+			walker.add_child(tag)
+			tag.position.y = 1.35
 		warn_until.append(0)
 		var indicator := Label3D.new()
 		indicator.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -88,6 +116,7 @@ func _physics_process(delta: float) -> void:
 		running[local_slot] = int(Input.is_physical_key_pressed(KEY_SHIFT))
 		directions[local_slot] = direction
 		view_angles[local_slot] = view.rotation.y
+		drive_bots()
 		for i in members.size():
 			body.cooldown[i] = maxf(0, body.cooldown[i] - delta)
 			if not joined:
@@ -165,6 +194,7 @@ func _physics_process(delta: float) -> void:
 		$Overlay/Hud.text += "\nСоберитесь ближе: между любыми двумя игроками — до %.1f м" % link_distance
 
 func _process(delta: float) -> void:
+	draw_links()
 	if not multiplayer.is_server() and received:
 		var lead := last_snapshot_tick - playback_tick
 		var pace := clampf(1.0 + (lead - PLAYBACK_DELAY) * 0.025, 0.90, 1.10)
@@ -242,17 +272,28 @@ func act(slot: int, link: bool) -> void:
 			votes.fill(false)
 			return
 		votes[slot] = not votes[slot]
+		sync_bot_votes()
 		if votes.count(true) == members.size():
-			var center := Vector3.ZERO
-			for walker in walkers:
-				center += walker.position / members.size()
-			body.transform = Transform3D(Basis.IDENTITY, center + Vector3.UP)
-			set_joined()
+			link_now()
 	elif walkers[slot].is_on_floor():
-		walkers[slot].velocity.y = 6.0
-		remote_jump_flick(slot)
-		if not multiplayer.get_peers().is_empty():
-			remote_jump_flick.rpc(slot)
+		jump(slot)
+		if slot == leader_slot and bot_mode == "mirror":
+			for bot in bot_slots:
+				if walkers[bot].is_on_floor():
+					jump(bot)
+
+func link_now() -> void:
+	var center := Vector3.ZERO
+	for walker in walkers:
+		center += walker.position / members.size()
+	body.transform = Transform3D(Basis.IDENTITY, center + Vector3.UP)
+	set_joined()
+
+func jump(slot: int) -> void:
+	walkers[slot].velocity.y = 6.0
+	remote_jump_flick(slot)
+	if not multiplayer.get_peers().is_empty():
+		remote_jump_flick.rpc(slot)
 
 func on_explosion(origin: Vector3) -> void:
 	if joined:
@@ -334,7 +375,7 @@ func snapshot(state: Array) -> void:
 	apply_snapshot.callv(state)
 
 func apply_snapshot(positions: PackedVector3Array, velocities: PackedVector3Array, grounded: PackedByteArray, pose: Transform3D, ready_votes: Array, linked: bool, inputs: Array, warnings: PackedInt64Array, host_tick: int, turn_rate: float) -> void:
-	if host_tick <= last_snapshot_tick:
+	if host_tick <= last_snapshot_tick or positions.size() != walkers.size():
 		return
 	last_snapshot_tick = host_tick
 	last_sync_ms = Time.get_ticks_msec()
@@ -364,3 +405,173 @@ func apply_snapshot(positions: PackedVector3Array, velocities: PackedVector3Arra
 		set_joined()
 	elif not linked and joined:
 		show_walkers()
+
+# --- DevTools: bots ---------------------------------------------------------
+
+func is_bot(slot: int) -> bool:
+	return slot in bot_slots
+
+func bot_offset(slot: int) -> Vector3:
+	var angle := TAU * (slot + 0.5) / maxi(walkers.size(), 1)
+	return Vector3(cos(angle), 0, sin(angle)) * 1.8
+
+## Host only: fills in bot inputs before the shared simulation step.
+func drive_bots() -> void:
+	if bot_slots.is_empty():
+		return
+	for slot in bot_slots:
+		var direction := Vector2.ZERO
+		var sprint := false
+		var angle: float = view_angles[leader_slot]
+		if bot_mode == "mirror":
+			direction = directions[leader_slot]
+			sprint = running[leader_slot] == 1
+		elif bot_mode == "follow" and not joined:
+			var target: Vector3 = walkers[leader_slot].position + bot_offset(slot)
+			var to := target - walkers[slot].position
+			var flat := Vector2(to.x, to.z)
+			var distance := flat.length()
+			angle = 0.0
+			if distance > 0.3:
+				direction = flat.normalized() * clampf(distance / 1.5, 0.25, 1.0)
+				sprint = distance > 6.0
+		directions[slot] = direction
+		running[slot] = int(sprint)
+		view_angles[slot] = angle
+	if not joined:
+		pending_pulls.clear()
+		return
+	var due := []
+	for entry in pending_pulls:
+		if tick >= entry[0]:
+			due.append(entry)
+	for entry in due:
+		pending_pulls.erase(entry)
+		act(entry[1], false)
+	if bot_pull == "auto":
+		var period := maxi(6, roundi(auto_interval * Engine.physics_ticks_per_second))
+		for slot in bot_slots:
+			if (tick + slot * period / walkers.size()) % period == 0:
+				act(slot, false)
+
+func on_pull_accepted(source: int, _target: int) -> void:
+	if bot_pull != "relay" or not joined:
+		return
+	var next := (source + 1) % walkers.size()
+	if is_bot(next):
+		pending_pulls.append([tick + maxi(1, roundi(relay_delay * Engine.physics_ticks_per_second)), next])
+
+func sync_bot_votes() -> void:
+	var human_voted := false
+	for i in votes.size():
+		if not is_bot(i) and votes[i]:
+			human_voted = true
+	for slot in bot_slots:
+		votes[slot] = bot_link and human_voted
+
+func place_around(slots: Array, anchor: Vector3) -> void:
+	for slot in slots:
+		walkers[slot].position = anchor + (bot_offset(slot) if slot != leader_slot else Vector3.ZERO) + Vector3.UP * 0.3
+		walkers[slot].velocity = Vector3.ZERO
+		recoil[slot] = Vector3.ZERO
+
+# --- DevTools: commands -----------------------------------------------------
+
+## Entry point for the DevTools panel. Guests forward the command to the host.
+func dev(command: String, value: Variant = null) -> void:
+	if multiplayer.is_server():
+		run_dev(command, value, local_slot)
+	else:
+		dev_request.rpc_id(1, command, value)
+
+@rpc("any_peer", "reliable")
+func dev_request(command: String, value: Variant) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if multiplayer.is_server() and members.has(id):
+		run_dev(command, value, members[id].slot)
+
+func run_dev(command: String, value: Variant, from_slot: int) -> void:
+	match command:
+		"bot_mode":
+			if value in ["idle", "follow", "mirror"]:
+				bot_mode = value
+				leader_slot = from_slot
+		"bot_pull":
+			if value in ["off", "relay", "auto"]:
+				bot_pull = value
+				pending_pulls.clear()
+		"bot_link":
+			bot_link = bool(value)
+			sync_bot_votes()
+		"relay_delay":
+			relay_delay = clampf(float(value), 0.05, 2.0)
+		"auto_interval":
+			auto_interval = clampf(float(value), 0.2, 5.0)
+		"link_distance":
+			link_distance = clampf(float(value), 1.0, 10.0)
+		"lead":
+			leader_slot = from_slot
+		"bots_to_me":
+			leader_slot = from_slot
+			if not joined:
+				place_around(Array(bot_slots), walkers[from_slot].position)
+		"all_to_me":
+			leader_slot = from_slot
+			if not joined:
+				place_around(range(walkers.size()).filter(func(s): return s != from_slot), walkers[from_slot].position)
+		"respawn":
+			if joined:
+				show_walkers()
+			body.global_transform = body.spawn
+			for i in walkers.size():
+				walkers[i].position = body.spawn.origin + body.slots[i]
+				walkers[i].velocity = Vector3.ZERO
+				recoil[i] = Vector3.ZERO
+			votes.fill(false)
+		"force_link":
+			if not joined:
+				link_now()
+		"break":
+			break_chain(body.position)
+	publish_dev()
+
+func dev_state() -> Dictionary:
+	return {"bot_mode": bot_mode, "bot_pull": bot_pull, "bot_link": bot_link, "relay_delay": relay_delay,
+		"auto_interval": auto_interval, "link_distance": link_distance, "leader_slot": leader_slot}
+
+func publish_dev() -> void:
+	if not multiplayer.get_peers().is_empty():
+		dev_settings.rpc(dev_state())
+
+@rpc("authority", "call_remote", "reliable")
+func dev_settings(state: Dictionary) -> void:
+	for key in state:
+		set(key, state[key])
+
+# --- DevTools: debug drawing -----------------------------------------------
+
+func draw_links() -> void:
+	if not debug_links or joined or walkers.size() < 2:
+		if link_mesh:
+			link_mesh.hide()
+		return
+	if not link_mesh:
+		link_mesh = MeshInstance3D.new()
+		link_mesh.mesh = ImmediateMesh.new()
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.vertex_color_use_as_albedo = true
+		material.no_depth_test = true
+		link_mesh.material_override = material
+		add_child(link_mesh)
+	link_mesh.show()
+	var mesh := link_mesh.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	for a in walkers.size():
+		for b in range(a + 1, walkers.size()):
+			var close := walkers[a].position.distance_to(walkers[b].position) <= link_distance
+			mesh.surface_set_color(Color(0.3, 1, 0.45) if close else Color(1, 0.25, 0.2))
+			mesh.surface_add_vertex(walkers[a].position + Vector3.UP * 0.1)
+			mesh.surface_add_vertex(walkers[b].position + Vector3.UP * 0.1)
+	mesh.surface_end()
