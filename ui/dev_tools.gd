@@ -5,10 +5,13 @@ extends CanvasLayer
 const ACCENT := Color(0.43, 0.91, 0.81)
 const MODES := [["idle", "Стоят на месте"], ["follow", "Идут за мной"], ["mirror", "Повторяют за мной"]]
 const PULLS := [["off", "Не тянут"], ["relay", "Эстафета (подхватывают рывок)"], ["auto", "Тянут сами по таймеру"]]
-const HOTKEYS := "F1 панель   F2 мини-оверлей   F3 +бот   F4 −бот\nF5 боты ко мне   F6 соединить   F7 разорвать   F8 респаун"
+const HOTKEYS := "F1 панель   F2 мини-оверлей   F3 +бот   F4 −бот\nF5 боты ко мне   F6 соединить   F7 разорвать   F8 респаун\nF10 качество графики"
+const Graphics := preload("res://levels/graphics.gd")
 
 var panel: PanelContainer
 var mini: Label
+var quality_toast: Label
+var quality_toast_until := 0
 var info: Label
 var hint: Label
 var quick_box: VBoxContainer
@@ -26,6 +29,7 @@ var auto_slider: HSlider
 var distance_slider: HSlider
 var lines_check: CheckBox
 var mini_check: CheckBox
+var quality_pick: OptionButton
 var editor_btn: Button
 var return_btn: Button
 var dragging := {}
@@ -180,6 +184,15 @@ func build() -> void:
 	var debug_box := section(root, "Отладка")
 	lines_check = make_check(debug_box, "Линии дистанции между игроками", func(_on): pass)
 	mini_check = make_check(debug_box, "Мини-оверлей FPS / пинг (F2)", func(on): mini.visible = on)
+	var gfx_items := []
+	for i in Graphics.QUALITY_NAMES.size():
+		gfx_items.append([i, Graphics.QUALITY_NAMES[i]])
+	quality_pick = make_option(debug_box, "Графика", gfx_items, func(val):
+		Graphics.quality = int(val)
+		Graphics.refresh_tree(get_tree())
+		show_quality_toast(Graphics.QUALITY_NAMES[Graphics.quality])
+	)
+	quality_pick.select(Graphics.quality)
 	var ed_row := make_row(debug_box)
 	editor_btn = make_button(ed_row, "Редактор уровней", func(): open_editor(), "Открыть встроенный 3D-редактор уровней")
 	return_btn = make_button(ed_row, "← В редактор (F9)", func(): return_to_editor(), "Вернуться в редактор с сохранённой сценой")
@@ -203,6 +216,21 @@ func build() -> void:
 	mini.add_theme_color_override("font_outline_color", Color.BLACK)
 	mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(mini)
+
+	quality_toast = Label.new()
+	quality_toast.anchor_left = 0.5
+	quality_toast.anchor_right = 0.5
+	quality_toast.offset_left = -220
+	quality_toast.offset_right = 220
+	quality_toast.offset_top = 18
+	quality_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	quality_toast.add_theme_font_size_override("font_size", 20)
+	quality_toast.add_theme_constant_override("outline_size", 6)
+	quality_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	quality_toast.add_theme_color_override("font_color", ACCENT)
+	quality_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	quality_toast.hide()
+	add_child(quality_toast)
 
 func section(parent: Control, text: String) -> VBoxContainer:
 	var box := VBoxContainer.new()
@@ -335,6 +363,11 @@ func _input(event: InputEvent) -> void:
 			handled = in_editor_playtest
 			if handled:
 				return_to_editor()
+		KEY_F10:
+			var label := Graphics.cycle_quality(get_tree())
+			show_quality_toast(label)
+			if quality_pick:
+				quality_pick.select(Graphics.quality)
 		_:
 			handled = false
 	if handled:
@@ -348,6 +381,8 @@ func _process(_delta: float) -> void:
 	if a and "debug_links" in a:
 		a.debug_links = lines_check.button_pressed
 	var now := Time.get_ticks_msec()
+	if quality_toast.visible and now >= quality_toast_until:
+		quality_toast.hide()
 	if now < next_refresh or not (panel.visible or mini.visible):
 		return
 	next_refresh = now + 250
@@ -438,6 +473,11 @@ func refresh() -> void:
 			for i in source.item_count:
 				map_pick.add_item(source.get_item_text(i))
 		map_pick.select(m.map_type)
+
+func show_quality_toast(label: String) -> void:
+	quality_toast.text = "Графика: %s" % label
+	quality_toast.show()
+	quality_toast_until = Time.get_ticks_msec() + 2200
 
 func sync_slider(slider: HSlider, value: float) -> void:
 	if dragging.has(slider):

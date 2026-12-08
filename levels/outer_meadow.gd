@@ -70,7 +70,14 @@ func mat(color: Color) -> StandardMaterial3D:
 	return m
 
 func make_water() -> void:
-	var water := mat(Color("#43babb"))
+	var water := mat(Color("#3fb4c4"))
+	# Glossy surface so screen-space reflections mirror the sky and trees.
+	water.roughness = 0.06
+	water.metallic = 0.15
+	water.metallic_specular = 0.8
+	water.rim_enabled = true
+	water.rim = 0.35
+	water.rim_tint = 0.6
 	var bank := mat(Color("#c9ba77"))
 	for layer in 2:
 		var surface := SurfaceTool.new()

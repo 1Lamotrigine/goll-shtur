@@ -12,6 +12,7 @@ var start_ms := 0
 
 func _ready() -> void:
 	start_ms = Time.get_ticks_msec()
+	preload("res://levels/graphics.gd").enhance_scene($Daylight, [$Sun, $Fill])
 	$SkyCourse.explosion.connect(break_chain.bind(true))
 	if $SkyCourse.has_method("wind_at"):
 		wind_course = $SkyCourse

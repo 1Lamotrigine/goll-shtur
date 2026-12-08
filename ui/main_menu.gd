@@ -4,7 +4,7 @@ var peer: ENetMultiplayerPeer
 var members := {}
 const WIRE_VERSION := 16
 const CustomCourse := preload("res://levels/custom_course.gd")
-const COURSES := [null, preload("res://levels/big_stair.gd"), preload("res://levels/only_up.gd")]
+const COURSES := [null, preload("res://levels/big_stair.gd"), preload("res://levels/only_up.gd"), preload("res://levels/beanstalk.gd")]
 const DEFAULT_PORT := 24567
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ"
 const CODE_LENGTH := 4
@@ -116,6 +116,8 @@ func sky_for_map(selected_map: int) -> String:
 		return "stairs"
 	if selected_map == 2:
 		return "dawn"
+	if selected_map == 3:
+		return "day"
 	var idx := selected_map - COURSES.size()
 	if idx >= 0 and idx < custom_maps.size():
 		return str(custom_maps[idx].get("sky", "day"))
@@ -182,6 +184,7 @@ func reload_map_list() -> void:
 	pick.add_item("Карта · Луг")
 	pick.add_item("Карта · Big Stairs")
 	pick.add_item("Карта · Only Up")
+	pick.add_item("Карта · Only Up: Стебель")
 	for entry in custom_maps:
 		pick.add_item("Карта · " + str(entry.name))
 	map_type = clampi(map_type, 0, pick.item_count - 1)

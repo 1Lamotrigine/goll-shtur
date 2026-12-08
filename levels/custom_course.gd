@@ -4,6 +4,7 @@ signal checkpoint_reached(pos: Vector3, title: String)
 signal finish_reached(title: String)
 signal boost_triggered(target: Node3D, impulse: Vector3, kind: String)
 
+const Graphics := preload("res://levels/graphics.gd")
 const BUILTIN_DIR := "res://levels/maps"
 const USER_DIR := "user://maps"
 const FORMAT_VERSION := 1
@@ -875,6 +876,7 @@ static func apply_sky(env_node: WorldEnvironment, sky_id: String, sun: Direction
 		fill.light_energy = float(preset.fill_energy)
 		fill.shadow_enabled = false
 		fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	Graphics.enhance_scene(env_node, [sun, fill], editor_mode)
 
 # --- Audio synthesis --------------------------------------------------------
 

@@ -62,6 +62,7 @@ var link_mesh: MeshInstance3D
 
 func _ready() -> void:
 	start_ms = Time.get_ticks_msec()
+	preload("res://levels/graphics.gd").enhance_scene($Daylight, [$Sun, $Fill])
 	for id in members:
 		if members[id].get("bot", false):
 			bot_slots.append(members[id].slot)

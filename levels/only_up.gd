@@ -19,6 +19,10 @@ const ZONES := [
 ]
 
 var mat_cache := {}
+# Overridable per-map settings (subclasses such as beanstalk.gd change these in _init).
+var summit_y := SUMMIT_Y
+var zones: Array = ZONES
+var hud_title := "ONLY UP"
 var clouds: Array[Dictionary] = []
 var spinners: Array[Dictionary] = []
 var obelisks: Array[Dictionary] = []
@@ -70,7 +74,7 @@ func setup_environment() -> void:
 func update_dynamic_sky(altitude: float) -> void:
 	if not sky_mat_ref or not env_ref:
 		return
-	var t := clampf(altitude / SUMMIT_Y, 0.0, 1.0)
+	var t := clampf(altitude / summit_y, 0.0, 1.0)
 	if absf(t - current_sky_t) < 0.002:
 		return
 	current_sky_t = t
@@ -115,6 +119,7 @@ func update_dynamic_sky(altitude: float) -> void:
 	env_ref.fog_light_color = fog_c
 	env_ref.ambient_light_color = amb_c
 	env_ref.glow_intensity = lerpf(0.42, 0.72, t)
+	Graphics.sync_dynamic_atmosphere(env_ref, sky_mat_ref)
 	if sun_ref:
 		sun_ref.light_color = sun_c
 		sun_ref.light_energy = sun_e
@@ -153,20 +158,20 @@ func setup_altitude_hud() -> void:
 	panel.add_child(vbox)
 
 	alt_label = Label.new()
-	alt_label.text = "ONLY UP · 0.0 м"
+	alt_label.text = "%s · 0.0 м" % hud_title
 	alt_label.add_theme_font_size_override("font_size", 18)
 	alt_label.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
 	vbox.add_child(alt_label)
 
 	zone_label = Label.new()
-	zone_label.text = "Зона 1 · Портовый док"
+	zone_label.text = "Зона 1 · %s" % str(zones[0].name)
 	zone_label.add_theme_font_size_override("font_size", 13)
-	zone_label.add_theme_color_override("font_color", Color("#63e6c2"))
+	zone_label.add_theme_color_override("font_color", zones[0].color)
 	vbox.add_child(zone_label)
 
 	alt_bar = ProgressBar.new()
 	alt_bar.min_value = 0.0
-	alt_bar.max_value = SUMMIT_Y
+	alt_bar.max_value = summit_y
 	alt_bar.value = 0.0
 	alt_bar.show_percentage = false
 	alt_bar.custom_minimum_size = Vector2(220, 8)
@@ -181,7 +186,7 @@ func setup_altitude_hud() -> void:
 	vbox.add_child(alt_bar)
 
 	record_label = Label.new()
-	record_label.text = "Рекорд: 0.0 м  ·  Цель: 180 м"
+	record_label.text = "Рекорд: 0.0 м  ·  Цель: %d м" % int(summit_y)
 	record_label.add_theme_font_size_override("font_size", 12)
 	record_label.add_theme_color_override("font_color", Color(0.74, 0.84, 0.90))
 	vbox.add_child(record_label)
@@ -227,8 +232,8 @@ func _process(delta: float) -> void:
 		fall_peak = alt
 
 	if alt_label:
-		var pct := int(clampf(alt / SUMMIT_Y * 100.0, 0.0, 100.0))
-		alt_label.text = "ONLY UP · %.1f м (%d%%)" % [alt, pct]
+		var pct := int(clampf(alt / summit_y * 100.0, 0.0, 100.0))
+		alt_label.text = "%s · %.1f м (%d%%)" % [hud_title, alt, pct]
 		var now := Time.get_ticks_msec()
 		if now < fall_flash_until:
 			alt_label.add_theme_color_override("font_color", Color("#ff6e6e"))
@@ -236,14 +241,15 @@ func _process(delta: float) -> void:
 			alt_label.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
 
 		var z_idx := 0
-		for i in ZONES.size():
-			if alt >= float(ZONES[i].y):
+		for i in zones.size():
+			if alt >= float(zones[i].y):
 				z_idx = i
-		var z: Dictionary = ZONES[z_idx]
-		zone_label.text = "Зона %d · %s" % [mini(z_idx + 1, 5), str(z.name)] if z_idx < 5 else "★ %s ★" % str(z.name)
+		var z: Dictionary = zones[z_idx]
+		var last := zones.size() - 1
+		zone_label.text = "Зона %d · %s" % [z_idx + 1, str(z.name)] if z_idx < last else "★ %s ★" % str(z.name)
 		zone_label.add_theme_color_override("font_color", z.color)
-		alt_bar.value = clampf(alt, 0.0, SUMMIT_Y)
-		record_label.text = "Рекорд: %.1f м  ·  Цель: %d м" % [max_altitude, int(SUMMIT_Y)]
+		alt_bar.value = clampf(alt, 0.0, summit_y)
+		record_label.text = "Рекорд: %.1f м  ·  Цель: %d м" % [max_altitude, int(summit_y)]
 
 # --- Cached Materials & Solid Builders --------------------------------------
 
