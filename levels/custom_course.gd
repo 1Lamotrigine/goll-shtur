@@ -11,10 +11,10 @@ const FORMAT_VERSION := 1
 const SKY_PRESETS := {
 	"day": {
 		"label": "Ясный день",
-		"top": Color(0.18, 0.50, 0.88),
-		"horizon": Color(0.76, 0.91, 0.98),
-		"ground_horizon": Color(0.68, 0.83, 0.86),
-		"ground_bottom": Color(0.28, 0.44, 0.48),
+		"top": Color(0.50, 0.80, 0.98),
+		"horizon": Color(0.50, 0.80, 0.98),
+		"ground_horizon": Color(0.50, 0.80, 0.98),
+		"ground_bottom": Color(0.50, 0.80, 0.98),
 		"sky_curve": 0.12,
 		"ground_curve": 0.04,
 		"sun_angle_max": 26.0,
@@ -25,7 +25,7 @@ const SKY_PRESETS := {
 		"energy": 0.72,
 		"exposure": 1.06,
 		"agx_contrast": 1.22,
-		"fog_color": Color(0.76, 0.89, 0.98),
+		"fog_color": Color(0.50, 0.80, 0.98),
 		"fog_energy": 1.05,
 		"fog_sun_scatter": 0.28,
 		"fog_aerial": 0.65,
