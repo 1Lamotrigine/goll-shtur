@@ -285,7 +285,7 @@ max_length = 24
 
 [node name="Address" type="LineEdit" parent="Center/Menu"]
 layout_mode = 2
-placeholder_text = "Код комнаты (или IP:порт)"
+placeholder_text = "Код (4 буквы) или IP:порт"
 
 [node name="Port" type="SpinBox" parent="Center/Menu"]
 layout_mode = 2

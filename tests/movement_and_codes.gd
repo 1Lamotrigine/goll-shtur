@@ -1,8 +1,8 @@
 extends SceneTree
-## Two-process check for Base32 room codes, client-authoritative solo walking & jump buffer.
+## Two-process check for 4-letter room codes, UDP discovery, client-authoritative solo walking & jump buffer.
 ## Usage:
 ##   godot --headless -s tests/movement_and_codes.gd -- host
-##   godot --headless -s tests/movement_and_codes.gd -- guest
+##   godot --headless -s tests/movement_and_codes.gd -- guest <CODE>
 
 const MainMenuScript := preload("res://ui/main_menu.gd")
 
@@ -14,42 +14,53 @@ func fail(msg: String) -> void:
 	quit(1)
 
 func check_codes() -> bool:
-	for pair in [["192.168.1.42", 24567], ["10.0.0.5", 24567], ["26.15.200.7", 24567], ["127.0.0.1", 39491], ["100.88.12.34", 65535]]:
-		var ip: String = pair[0]
-		var port: int = pair[1]
-		var code: String = MainMenuScript.encode_room_code(ip, port)
-		var dec: Dictionary = MainMenuScript.decode_room_code(code)
-		if not dec.ok or dec.ip != ip or dec.port != port:
-			fail("code round-trip failed for %s:%d -> %s -> %s" % [ip, port, code, dec])
+	for i in 64:
+		var code: String = MainMenuScript.generate_room_code()
+		if code.length() != 4:
+			fail("expected 4-letter code, got: " + code)
 			return false
-		# Lowercase, no dashes, spaces
-		var fuzzy: Dictionary = MainMenuScript.decode_room_code("  " + code.to_lower().replace("-", "") + "  ")
-		if not fuzzy.ok or fuzzy.ip != ip or fuzzy.port != port:
-			fail("fuzzy decode failed for " + code)
+		if not MainMenuScript.is_valid_room_code(code):
+			fail("generated code failed validation: " + code)
 			return false
-	# Corrupted checksum must fail
-	var good: String = MainMenuScript.encode_room_code("192.168.1.42", 24567)
-	var bad_char := "A" if not good.ends_with("A") else "B"
-	var bad: Dictionary = MainMenuScript.decode_room_code(good.left(good.length() - 1) + bad_char)
-	if bad.ok or not bad.bad_code:
-		fail("checksum did not reject corrupted code: " + str(bad))
-		return false
-	print("PASS Base32 room code encode/decode & checksum (e.g. 192.168.1.42 -> ", good, ")")
+		for ch in code:
+			if ch < "A" or ch > "Z":
+				fail("non-letter character in generated code: " + code)
+				return false
+	for good in ["ABCD", "  wxyz  ", "ab-cd", "KRMV"]:
+		if not MainMenuScript.is_valid_room_code(good):
+			fail("valid 4-letter code rejected: " + good)
+			return false
+	for bad in ["", "ABC", "ABCDE", "1234", "AB12", "A1B2", "123456", "ABCD-EFGH", "АБВГ"]:
+		if MainMenuScript.is_valid_room_code(bad):
+			fail("invalid code accepted: " + bad)
+			return false
+	print("PASS 4-letter room code generation & validation")
 	return true
 
 func run() -> void:
-	var host := OS.get_cmdline_user_args().has("host")
+	var args := OS.get_cmdline_user_args()
+	var host := args.has("host")
 	if host and not check_codes():
 		return
 
 	var lobby: Control = load("res://ui/main_menu.tscn").instantiate()
 	root.add_child(lobby)
 	lobby.get_node("Center/Menu/Port").value = 39491
-	var loopback_code: String = MainMenuScript.encode_room_code("127.0.0.1", 39491)
+	var guest_code := ""
 	if host:
 		lobby.host_room()
+		if not MainMenuScript.is_valid_room_code(lobby.room_code):
+			fail("host did not generate a valid 4-letter room code: " + lobby.room_code)
+			return
+		print("ROOM ", lobby.room_code)
 	else:
-		lobby.get_node("Center/Menu/Address").text = loopback_code
+		for a in args:
+			if a != "guest":
+				guest_code = a
+		if guest_code.is_empty():
+			fail("guest requires 4-letter room code argument")
+			return
+		lobby.get_node("Center/Menu/Address").text = guest_code.to_lower()
 		lobby.join_room()
 
 	var deadline := Time.get_ticks_msec() + 12000
@@ -62,17 +73,15 @@ func run() -> void:
 			lobby.toggle_ready()
 			stage = 1
 			if not host:
-				print("PASS guest connected via Base32 room code ", loopback_code)
+				print("PASS guest connected via 4-letter room code ", guest_code)
 		elif stage == 1 and host and not lobby.arena and lobby.members.values().all(func(m): return m.ready):
 			lobby.start_match()
 		elif stage == 1 and lobby.arena:
 			stage = 2
 			start_pos = lobby.arena.walkers[lobby.arena.local_slot].position
-			# Let walkers land on floor first
 			for i in 35:
 				await physics_frame
 			if not host:
-				# Trigger jump buffer right now + hold D to move locally
 				lobby.arena.jump_buffer[lobby.arena.local_slot] = lobby.arena.JUMP_BUFFER_TIME
 				var key := InputEventKey.new()
 				key.physical_keycode = KEY_D

@@ -55,7 +55,7 @@ func _ready() -> void:
 		if i == STEP_COUNT - 1:
 			block(Vector3(0, (top + ceiling)/2, edge - 0.25),
 				Vector3(WIDTH + 1.6, ceiling - top, 0.5), wall_color)
-	signboard(Vector3(-3, 0, 2), "Big Stair\nE — взяться за руки\nПоднимайтесь по ступеням")
+	signboard(Vector3(-3, 0, 2), "Big Stairs\nE — взяться за руки\nПоднимайтесь по ступеням")
 
 func setup_environment() -> void:
 	var env_node := get_node_or_null("../Daylight") as WorldEnvironment

@@ -2,11 +2,12 @@ extends Control
 
 var peer: ENetMultiplayerPeer
 var members := {}
-const WIRE_VERSION := 15
+const WIRE_VERSION := 16
 const CustomCourse := preload("res://levels/custom_course.gd")
-const COURSES := [null, preload("res://levels/big_stair.gd")]
+const COURSES := [null, preload("res://levels/big_stair.gd"), preload("res://levels/only_up.gd")]
 const DEFAULT_PORT := 24567
-const CODE_ALPHABET := "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ"
+const CODE_LENGTH := 4
 var custom_maps: Array[Dictionary] = []
 var override_map_json := ""
 var map_type := 0
@@ -68,7 +69,7 @@ func _ready() -> void:
 	$Center/Menu/Start.pressed.connect(start_match)
 	$Center/Menu/Copy.pressed.connect(copy_room_code)
 	$Center/Menu/Address.text_submitted.connect(func(_t): join_room())
-	$Center/Menu/Address.placeholder_text = "Код комнаты (или IP:порт)"
+	$Center/Menu/Address.placeholder_text = "Код (4 буквы) или IP:порт"
 	$Center/Menu/Port.prefix = "UDP "
 	network_pick = OptionButton.new()
 	network_pick.visible = false
@@ -113,6 +114,8 @@ func sky_for_map(selected_map: int) -> String:
 		return "day"
 	if selected_map == 1:
 		return "stairs"
+	if selected_map == 2:
+		return "dawn"
 	var idx := selected_map - COURSES.size()
 	if idx >= 0 and idx < custom_maps.size():
 		return str(custom_maps[idx].get("sky", "day"))
@@ -177,7 +180,8 @@ func reload_map_list() -> void:
 	var pick := $Center/Menu/Map as OptionButton
 	pick.clear()
 	pick.add_item("Карта · Луг")
-	pick.add_item("Карта · Big Stair")
+	pick.add_item("Карта · Big Stairs")
+	pick.add_item("Карта · Only Up")
 	for entry in custom_maps:
 		pick.add_item("Карта · " + str(entry.name))
 	map_type = clampi(map_type, 0, pick.item_count - 1)
@@ -200,15 +204,17 @@ func copy_room_code() -> void:
 
 func on_host_ip_selected(index: int) -> void:
 	host_ip_index = clampi(index, 0, maxi(0, host_ips.size() - 1))
-	update_host_room_code()
+	update_host_status()
 	if peer and multiplayer.is_server():
 		publish()
 
-func update_host_room_code() -> void:
+func update_host_status() -> void:
 	var port := int($Center/Menu/Port.value)
 	var ip := str(host_ips[host_ip_index].ip) if host_ip_index < host_ips.size() else "127.0.0.1"
-	room_code = encode_room_code(ip, port)
-	status = "Код комнаты: %s\nАдрес: %s:%d" % [room_code, ip, port]
+	if room_code.is_empty():
+		status = "Поиск по коду недоступен\nАдрес: %s:%d" % [ip, port]
+	else:
+		status = "Код комнаты: %s\nАдрес: %s:%d" % [room_code, ip, port]
 
 static func interface_score(iface_name: String, ip: String) -> int:
 	var low := iface_name.to_lower()
@@ -251,59 +257,23 @@ static func discover_host_ips() -> Array[Dictionary]:
 	list.sort_custom(func(a: Dictionary, b: Dictionary): return int(a.score) > int(b.score))
 	return list
 
-static func encode_room_code(ip: String, port: int) -> String:
-	var parts := ip.split(".")
-	if parts.size() != 4:
-		return ""
-	var a := parts[0].to_int() & 255
-	var b := parts[1].to_int() & 255
-	var c := parts[2].to_int() & 255
-	var d := parts[3].to_int() & 255
-	var ip_int: int = (a << 24) | (b << 16) | (c << 8) | d
-	var bits: int
-	var length: int
-	if port == DEFAULT_PORT:
-		var chk: int = ((ip_int * 2654435761) >> 24) & 255
-		bits = (ip_int << 8) | chk
-		length = 8
-	else:
-		var p := port & 65535
-		var chk: int = (((ip_int ^ (p * 40503)) * 2654435761) >> 25) & 127
-		bits = (ip_int << 23) | (p << 7) | chk
-		length = 11
+static func generate_room_code() -> String:
 	var raw := ""
-	for i in range(length - 1, -1, -1):
-		raw += CODE_ALPHABET[(bits >> (i * 5)) & 31]
-	return raw.substr(0, 4) + "-" + raw.substr(4) if length == 8 else raw.substr(0, 4) + "-" + raw.substr(4, 4) + "-" + raw.substr(8)
+	for i in CODE_LENGTH:
+		raw += CODE_ALPHABET[randi() % CODE_ALPHABET.length()]
+	return raw
 
-static func decode_room_code(code: String) -> Dictionary:
-	var clean := code.strip_edges().to_upper().replace("-", "").replace(" ", "")
-	if clean.length() != 8 and clean.length() != 11:
-		return {"ok": false, "bad_code": false}
-	var bits: int = 0
+static func normalize_room_code(code: String) -> String:
+	return code.strip_edges().to_upper().replace(" ", "").replace("-", "")
+
+static func is_valid_room_code(code: String) -> bool:
+	var clean := normalize_room_code(code)
+	if clean.length() != CODE_LENGTH:
+		return false
 	for ch in clean:
-		var mapped: String = "0" if ch == "O" else ("1" if ch == "I" or ch == "L" else ch)
-		var idx := CODE_ALPHABET.find(mapped)
-		if idx < 0:
-			return {"ok": false, "bad_code": false}
-		bits = (bits << 5) | idx
-	var ip_int: int
-	var port: int
-	var valid := false
-	if clean.length() == 8:
-		ip_int = (bits >> 8) & 0xFFFFFFFF
-		var chk: int = bits & 255
-		valid = chk == (((ip_int * 2654435761) >> 24) & 255)
-		port = DEFAULT_PORT
-	else:
-		ip_int = (bits >> 23) & 0xFFFFFFFF
-		port = (bits >> 7) & 65535
-		var chk: int = bits & 127
-		valid = chk == ((((ip_int ^ (port * 40503)) * 2654435761) >> 25) & 127) and port > 0
-	if not valid:
-		return {"ok": false, "bad_code": true}
-	var ip_str := "%d.%d.%d.%d" % [(ip_int >> 24) & 255, (ip_int >> 16) & 255, (ip_int >> 8) & 255, ip_int & 255]
-	return {"ok": true, "ip": ip_str, "port": port}
+		if ch < "A" or ch > "Z":
+			return false
+	return true
 
 func host_room() -> void:
 	var candidate := ENetMultiplayerPeer.new()
@@ -324,40 +294,36 @@ func host_room() -> void:
 	for entry in host_ips:
 		network_pick.add_item("Сеть: %s (%s)" % [entry.ip, entry.name])
 	network_pick.select(0)
+	room_code = generate_room_code() if discovery_available else ""
 	peer = candidate
 	multiplayer.multiplayer_peer = peer
-	update_host_room_code()
+	update_host_status()
 	add_player(1, $Center/Menu/Nick.text)
 
 func join_room() -> void:
 	var address: String = $Center/Menu/Address.text.strip_edges()
 	if address.is_empty():
-		status = "Введите код комнаты или IP:порт"
+		status = "Введите код комнаты (4 буквы) или IP:порт"
 		refresh()
 		return
-	# 1. Direct Base32 room code (works on LAN, Wi-Fi, VPN, Radmin, Tailscale, Internet).
+	# 1. 4-letter room code via LAN/local UDP discovery.
 	if not "." in address and not ":" in address:
-		var decoded := decode_room_code(address)
-		if decoded.ok:
-			connect_address(str(decoded.ip), int(decoded.port))
-			return
-		if decoded.bad_code:
-			status = "Неверный код комнаты — проверьте символы"
+		var clean_code := normalize_room_code(address)
+		if is_valid_room_code(clean_code):
+			if discovery.bind(0, "0.0.0.0") != OK:
+				status = "Не удалось открыть поиск"
+			else:
+				discovery.set_broadcast_enabled(true)
+				searching = clean_code
+				search_until = Time.get_ticks_msec() + 5000
+				next_query = 0
+				status = "Поиск комнаты %s в сети…" % clean_code
 			refresh()
 			return
-	# 2. Legacy 6-digit LAN broadcast discovery fallback.
-	if address.length() == 6 and address.is_valid_int() and address == "%06d" % address.to_int():
-		if discovery.bind(0, "0.0.0.0") != OK:
-			status = "Не удалось открыть поиск"
-		else:
-			discovery.set_broadcast_enabled(true)
-			searching = address
-			search_until = Time.get_ticks_msec() + 5000
-			next_query = 0
-			status = "Поиск комнаты в локальной сети…"
+		status = "Код комнаты — 4 латинские буквы (или введите IP:порт)"
 		refresh()
 		return
-	# 3. Raw IP or IP:port.
+	# 2. Raw IP or IP:port.
 	var port := int($Center/Menu/Port.value)
 	if address.count(":") == 1:
 		var port_text := address.get_slice(":", 1)
@@ -569,7 +535,9 @@ func _process(_delta: float) -> void:
 	for i in mini(32, discovery.get_available_packet_count()):
 		var msg := discovery.get_packet().get_string_from_ascii()
 		var ip := discovery.get_packet_ip()
-		if peer and multiplayer.is_server() and msg == "GP1?" + room_code:
+		if ip.begins_with("::ffff:"):
+			ip = ip.substr(7)
+		if peer and multiplayer.is_server() and not room_code.is_empty() and msg == "GP1?" + room_code:
 			discovery.set_dest_address(ip, discovery.get_packet_port())
 			discovery.put_packet(("GP1!%s/%d" % [room_code, int($Center/Menu/Port.value)]).to_ascii_buffer())
 		elif not searching.is_empty() and msg.begins_with("GP1!" + searching + "/"):
